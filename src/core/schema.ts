@@ -5265,6 +5265,7 @@ export interface ProjectSettings {
   scaleMode?: ScaleModeSetting;
   /** True or absent, never false — `ProjectVariable.persist`'s rule. */
   pixelArt?: true;
+  pauseButton?: true;
   renderer?: RendererSetting;
 }
 
@@ -5276,6 +5277,7 @@ export interface ResolvedProjectSettings {
   viewport: { width: number; height: number } | null;
   scaleMode: ScaleModeSetting;
   pixelArt: boolean;
+  pauseButton: boolean;
   renderer: RendererSetting;
 }
 
@@ -5318,6 +5320,7 @@ export function projectSettingsOf(project: Project): ResolvedProjectSettings {
       ? (stored.scaleMode as ScaleModeSetting)
       : 'fit',
     pixelArt: stored.pixelArt === true,
+    pauseButton: stored.pauseButton === true,
     renderer: RENDERERS.includes(stored.renderer as RendererSetting)
       ? (stored.renderer as RendererSetting)
       : 'auto',

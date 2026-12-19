@@ -588,6 +588,17 @@ function ProjectSettingsSection() {
         value={settings.pixelArt}
         onChange={(on) => setProjectSettings({ pixelArt: on ? true : undefined })}
       />
+      <CheckboxField
+        label="Pause button"
+        value={settings.pauseButton}
+        onChange={(on) => setProjectSettings({ pauseButton: on ? true : undefined })}
+      />
+      {settings.pauseButton && (
+        <p className="hint">
+          Tap Pause or Resume in the game, or press P. This reserves P in every scene.
+          Scene movement and timers stop. Audio continues.
+        </p>
+      )}
       <SelectField
         label="Renderer"
         value={settings.renderer}

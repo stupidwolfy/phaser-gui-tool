@@ -67,6 +67,7 @@ pure.describe('the settings model', () => {
       viewport: null,
       scaleMode: 'fit',
       pixelArt: false,
+      pauseButton: false,
       renderer: 'auto',
     });
   });

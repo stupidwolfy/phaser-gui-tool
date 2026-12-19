@@ -248,6 +248,11 @@ on a desktop.
   canvas scales to a screen (fit with bars, fill and crop, or none), pixel art (no smoothing
   on images, shown on the editor canvas too) and the renderer. Play game and every export
   use the same settings. A project that changes nothing exports exactly as before
+- **Let players pause**: enable **Pause button** in Project settings. In Play and browser
+  exports, tap the top-right button or press **P** with the game focused. The button changes
+  to **Resume**. This reserves P for pausing in every scene. The current scene stops updating,
+  including physics and gameplay timers. Audio and independent browser timers continue.
+  Release and press movement controls again after resuming.
 - Export a project bundle: a ready-to-build Vite project in a `.zip`, with the scenes as
   TypeScript or JavaScript source, every image, sound and font the scenes use as a real
   file under `public/assets/`, an entry point that boots the game exactly as Play game does,

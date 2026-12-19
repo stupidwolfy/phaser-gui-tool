@@ -2509,6 +2509,59 @@ function buildTouchHelper(fn: string, language: SceneLanguage, indent: string): 
   return lines.join('\n').replace(/^(?!$)/gm, indent);
 }
 
+/** Native controls remain interactive while Phaser suspends the scene's input and updates. */
+function buildPauseHelper(fn: string, language: SceneLanguage, indent: string): string {
+  const typed = language === 'ts';
+  return [
+    typed
+      ? `function ${fn}(scene: Phaser.Scene, touch?: ${TOUCH_STATE_TYPE}) {`
+      : `function ${fn}(scene, touch) {`,
+    '  const doc = scene.game.canvas.ownerDocument;',
+    '  const view = doc.defaultView;',
+    '  if (!view) return;',
+    "  const button = doc.createElement('button');",
+    "  button.type = 'button';",
+    "  button.textContent = 'Pause';",
+    "  button.title = 'Pause or resume (P)';",
+    "  button.setAttribute('aria-keyshortcuts', 'P');",
+    '  Object.assign(button.style, {',
+    "    position: 'fixed', top: 'max(12px, env(safe-area-inset-top))',",
+    "    right: 'max(12px, env(safe-area-inset-right))', zIndex: '1000',",
+    "    minHeight: '44px', padding: '0 16px', borderRadius: '12px',",
+    "    border: '1px solid #ffffff80', background: '#142137', color: '#fff',",
+    "    font: '600 16px system-ui', cursor: 'pointer', touchAction: 'manipulation',",
+    '  });',
+    '  doc.body.appendChild(button);',
+    '  const toggle = () => {',
+    '    if (scene.sys.isPaused()) scene.sys.resume();',
+    '    else if (scene.sys.isActive()) {',
+    '      // A finger released during pause never sends pointerup to the scene.',
+    '      if (touch) touch.left = touch.right = touch.up = touch.down = touch.jump = false;',
+    '      scene.sys.pause();',
+    '    }',
+    "    button.textContent = scene.sys.isPaused() ? 'Resume' : 'Pause';",
+    "    button.style.boxShadow = scene.sys.isPaused() ? '0 0 0 100vmax #07101c66' : 'none';",
+    '    button.blur();',
+    '  };',
+    `  const key = (event${typed ? ': KeyboardEvent' : ''}) => {`,
+    "    if (event.code !== 'KeyP' || event.ctrlKey || event.metaKey || event.altKey) return;",
+    '    event.preventDefault();',
+    '    event.stopImmediatePropagation();',
+    '    if (!event.repeat) toggle();',
+    '  };',
+    "  button.addEventListener('click', toggle);",
+    "  view.addEventListener('keydown', key, true);",
+    '  const remove = () => {',
+    "    view.removeEventListener('keydown', key, true);",
+    '    button.remove();',
+    "    scene.events.off('destroy', remove);",
+    '  };',
+    "  scene.events.once('shutdown', remove);",
+    "  scene.events.once('destroy', remove);",
+    '}',
+  ].map((line) => indent + line).join('\n');
+}
+
 /** One button, as the literal the helper is handed. */
 function touchButtonLine(button: TouchButton): string {
   return (
@@ -2663,6 +2716,7 @@ interface EmitContext {
    * the same identifier set and for the same reason as `tilemapFn`.
    */
   touchFn: string;
+  pauseFn: string;
   /**
    * What the body-fitting helper is called in this module, allocated from the
    * same identifier set and for the same reason as `tilemapFn`.
@@ -4539,6 +4593,7 @@ function buildCreateBody(
     ctx.onVarFn,
     ...[...ctx.prefabs.values()].map((entry) => entry.fn),
   ]);
+  if (ctx.pauseFn) used.add(ctx.pauseFn);
   const lines: string[] = [
     `this.cameras.main.setBackgroundColor(${str(scene.backgroundColor)});`,
   ];
@@ -4715,6 +4770,11 @@ function buildCreateBody(
     lines.push(`this.${touchField} = ${ctx.touchFn}(this, [`);
     for (const button of zones) lines.push(touchButtonLine(button));
     lines.push(']);');
+  }
+
+  if (ctx.pauseFn) {
+    const pad = touchField ? `, this.${touchField}` : '';
+    lines.push(`${ctx.pauseFn}(this${pad});`);
   }
 
   // The two blocks above each end on a blank, so this is the separator only
@@ -5176,6 +5236,7 @@ function prepare(project: Project): Emission {
       tilemapFn,
       bodyFn,
       touchFn,
+      pauseFn: settings.pauseButton ? toIdentifier('create pause button', moduleNames) : '',
       fitFn,
       matterFn,
       matterBodyFn,
@@ -5560,6 +5621,7 @@ export function generateScene(
     : '';
   // Same rule again: no on-screen buttons, no helper, so every project that
   // predates them exports byte for byte what it always did.
+  const pause = ctx.pauseFn ? `\n${buildPauseHelper(ctx.pauseFn, language, '')}\n` : '';
   const buttons = touch ? `\n${buildTouchHelper(ctx.touchFn, language, '')}\n` : '';
   // Same rule again, once per helper: a project with no rule of that kind
   // emits nothing at all for it.
@@ -5584,7 +5646,7 @@ export function generateScene(
 
   return `${header(project)}${physicsNote(physics.arcade)}${pixelArtNote(settings.pixelArt)}
 import Phaser from 'phaser';
-${table}${audio}${atlases}${fonts}${variables}${tiles}${bodies}${fitted}${circled}${matter}${ground}${buttons}${keyFn}${tapFn}${matterHitFn}${labelValueFn}${bindLabelFn}${onVarFn}${effectsFn}${factories}
+${table}${audio}${atlases}${fonts}${variables}${tiles}${bodies}${fitted}${circled}${matter}${ground}${buttons}${pause}${keyFn}${tapFn}${matterHitFn}${labelValueFn}${bindLabelFn}${onVarFn}${effectsFn}${factories}
 ${classes}
 
 export default ${boot.className};
@@ -5662,6 +5724,7 @@ export function generateRunnableHtml(project: Project, phaserSrc?: string): stri
   const ground = physics.grounded
     ? `${buildGroundHelper(ctx.groundFn, 'js', '      ')}\n\n`
     : '';
+  const pause = ctx.pauseFn ? `${buildPauseHelper(ctx.pauseFn, 'js', '      ')}\n\n` : '';
   const buttons = touch ? `${buildTouchHelper(ctx.touchFn, 'js', '      ')}\n\n` : '';
   const keyFn = rules.keys ? `${buildKeyHelper(ctx.keyFn, 'js', '      ')}\n\n` : '';
   const tapFn = rules.taps ? `${buildTapHelper(ctx.tapFn, 'js', '      ')}\n\n` : '';
@@ -5700,7 +5763,7 @@ export function generateRunnableHtml(project: Project, phaserSrc?: string): stri
    */
   const script = `${header(project).replace(/\n/g, '\n      ')}
 
-${table}${audio}${atlases}${fonts}${variables}${tiles}${bodies}${fitted}${circled}${matter}${ground}${buttons}${keyFn}${tapFn}${matterHitFn}${labelValueFn}${bindLabelFn}${onVarFn}${effectsFn}${factories}      ${classes}
+${table}${audio}${atlases}${fonts}${variables}${tiles}${bodies}${fitted}${circled}${matter}${ground}${buttons}${pause}${keyFn}${tapFn}${matterHitFn}${labelValueFn}${bindLabelFn}${onVarFn}${effectsFn}${factories}      ${classes}
 
       ${buildGameConfig(scenes, boot, physics.arcade, settings).replace(/\n(?!$)/g, '\n      ')}`;
 
