@@ -121,7 +121,7 @@ export function decodeAsset(dataUrl: string, expectedMime: string): Uint8Array {
   }
 }
 
-function encodeDataUrl(mime: string, bytes: Uint8Array): string {
+export function encodeDataUrl(mime: string, bytes: Uint8Array): string {
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));

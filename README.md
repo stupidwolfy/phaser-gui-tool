@@ -233,8 +233,9 @@ on a desktop.
   exactly as you left it, down to the last number. Restart plays it again from the top.
   Phaser comes from the editor's own copy, so Play game works with no connection at all
 - Export the project as real Phaser code: a Scene class per scene in TypeScript or
-  JavaScript, or a self-contained runnable HTML page — images included, so an export needs
-  no files alongside it. The start scene (or, if you have not chosen one, the scene you are
+  JavaScript, or a playable HTML page. Choose **Offline** (**Offline game** on mobile)
+  to include Play’s copy of Phaser and the game assets in one file you can open without
+  internet access. The smaller **.html** option loads Phaser from a CDN. The start scene (or, if you have not chosen one, the scene you are
   editing) is the module's default export and the one the page starts; the rest are
   registered alongside it, ready for `scene.start`
 - **Project settings** for the game as a whole, at the top of the Properties panel when
