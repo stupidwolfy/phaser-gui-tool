@@ -833,6 +833,7 @@ function parseSettings(value: unknown): { settings?: ProjectSettings } {
     settings.scaleMode = raw.scaleMode as ScaleModeSetting;
   }
   if (raw.pixelArt === true) settings.pixelArt = true;
+  if (raw.pauseButton === true) settings.pauseButton = true;
   if (RENDERERS.includes(raw.renderer as RendererSetting) && raw.renderer !== 'auto') {
     settings.renderer = raw.renderer as RendererSetting;
   }

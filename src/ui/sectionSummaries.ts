@@ -403,6 +403,7 @@ export function projectSettingsSummary(
   if (settings.scaleMode === 'envelop') parts.push('Fill');
   if (settings.scaleMode === 'none') parts.push('No scaling');
   if (settings.pixelArt) parts.push('Pixel art');
+  if (settings.pauseButton) parts.push('Pause button');
   if (settings.renderer === 'webgl') parts.push('WebGL');
   if (settings.renderer === 'canvas') parts.push('Canvas');
   return parts.length > 0 ? set(parts.join(' · ')) : quiet('Defaults');

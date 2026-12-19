@@ -1886,6 +1886,7 @@ function isDefaultSetting(key: keyof ProjectSettings, value: unknown): boolean {
       return value === 'fit';
     case 'renderer':
       return value === 'auto';
+    case 'pauseButton':
     case 'pixelArt':
       return value !== true;
     default:
