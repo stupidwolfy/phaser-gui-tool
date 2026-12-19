@@ -58,6 +58,7 @@ import {
   fontStackOf,
   soundsOf,
   ruleUsesVariable,
+  linkedVariableIds,
   rulesOf,
   scenePhysicsOf,
   tweenOf,
@@ -1741,14 +1742,14 @@ function migrateRuleToKind(rule: SceneRule, id: string, kind: VariableKind): Sce
   if (!migratable) return rule;
 
   const conditions = rule.conditions.map((condition) => {
-    if (condition.variableId !== id) return condition;
+    if (condition.variableId !== id || typeof condition.value === 'object') return condition;
     const ordering = condition.op !== 'eq' && condition.op !== 'ne';
     const op = kind === 'text' && ordering ? 'eq' : condition.op;
     return { ...condition, op, value: coerceVariableValue(condition.value, kind) };
   });
 
   const actions = rule.do.flatMap((action): RuleAction[] => {
-    if (action.kind === 'setVar' && action.variableId === id) {
+    if (action.kind === 'setVar' && action.variableId === id && typeof action.value !== 'object') {
       return [{ ...action, value: coerceVariableValue(action.value, kind) }];
     }
     if (action.kind === 'addVar' && action.variableId === id && kind === 'text') return [];
@@ -2657,6 +2658,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       editProject((project) => {
         const variable = findVariable(project, id);
         if (variable === undefined || variableKindOf(variable) === kind) return project;
+        if (linkedVariableIds(project).has(id)) return project;
         return {
           ...project,
           variables: project.variables.map((entry) =>
