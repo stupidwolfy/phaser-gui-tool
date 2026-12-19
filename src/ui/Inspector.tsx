@@ -770,6 +770,7 @@ const ACTION_LABEL: Record<RuleAction['kind'], string> = {
   cameraZoom: 'Zoom the camera',
   setVar: 'Set a variable',
   addVar: 'Add to a variable',
+  resetRun: 'Reset unsaved variables',
   resetPersisted: 'Reset remembered variables',
   startScene: 'Go to a scene',
   restartScene: 'Restart this scene',
@@ -1138,6 +1139,7 @@ function RuleCard({ rule, index }: { rule: SceneRule; index: number }) {
                 // a kind only when the reader would drop it on the next read and
                 // `defaultAction` has nothing to seed it with.
                 options={RULE_ACTION_KINDS.filter((kind) => {
+                  if (kind === 'resetRun') return project.variables.some((v) => v.persist !== true);
                   if (kind === 'resetPersisted') return hasPersistedVariables(project);
                   if (kind === 'setVelocity') {
                     return scene.children.some(
@@ -1426,6 +1428,8 @@ function defaultAction(
         ? { kind: 'startScene', sceneId: other.id }
         : { kind: 'restartScene' };
     }
+    case 'resetRun':
+      return { kind };
     case 'resetPersisted':
       // Names nothing, so there is nothing to seed. The picker offers it only
       // while a variable is remembered, which is when the reader keeps it.
@@ -2162,6 +2166,15 @@ function ActionFields({
           onChange={(sceneId) => onChange({ ...action, sceneId })}
         />
       );
+
+    case 'resetRun': {
+      const names = project.variables.filter((v) => v.persist !== true).map((v) => v.name);
+      return (
+        <p className="hint">
+          Restores {names.join(', ')} to their starting values. Remembered variables stay unchanged.
+        </p>
+      );
+    }
 
     case 'resetPersisted': {
       // No fields, and a sentence naming what it touches rather than nothing:

@@ -419,3 +419,45 @@ test('both runtime modes preserve the authored document byte for byte', async ({
   const afterPlay = (await editor.saveToFile()).contents;
   expect(afterPlay).toBe(before);
 });
+
+test('a tap resets run values without resetting remembered progress', async ({ editor, page }) => {
+  test.slow();
+  await setup(editor);
+  await editor.deselect();
+  await editor.addVariable();
+  await editor.setVariable(1, 'Lives', 3);
+  await editor.addVariable();
+  await editor.setVariable(2, 'Best', 9);
+  await editor.setVariablePersist(2, true);
+  await editor.addVariable();
+  await editor.setVariableKind(3, 'Text');
+  await editor.setVariable(3, 'Status', 'Ready');
+
+  const tap = await editor.addRule();
+  await editor.setRuleTrigger(tap, 1, 'an object is tapped');
+  await editor.openRule(tap);
+  await editor.setChoice('Rule 1 do 1', 'Add to a variable');
+  await editor.panel('inspect').getByTitle('Add an action to rule 1').click();
+  await editor.setChoice('Rule 1 do 2', 'Reset unsaved variables');
+
+  // Only the change back to three should remove the target.
+  const changed = await editor.addRule();
+  await editor.setRuleTrigger(changed, 2, 'a variable changes');
+  await editor.openRule(changed);
+  await editor.panel('inspect').getByTitle('Add a check to rule 2').click();
+  await editor.setChoice('Rule 2 check 1 is', 'is at most');
+  await editor.setField('Rule 2 check 1 value', 3);
+  await editor.setChoice('Rule 2 do 1', 'Remove an object');
+  await editor.closePanels();
+
+  const code = (await editor.exportCode('ts')).contents;
+  expect(code).toContain('this.registry.set("lives", 3);');
+  expect(code).toContain('this.registry.set("status", "Ready");');
+  expect(code).not.toContain('this.registry.set("best",');
+  await editor.play();
+  const target = await reaches(() => editor.findInPlay(FILL), (blob) => blob.count > 0);
+  expect(target.count).toBeGreaterThan(0);
+  await page.locator('.play__frame').click({ position: { x: target.x, y: target.y } });
+  await expect.poll(async () => (await editor.findInPlay(FILL)).count).toBe(0);
+  await editor.stopPlay();
+});
