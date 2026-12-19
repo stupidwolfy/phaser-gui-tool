@@ -62,6 +62,7 @@ import {
   type TileMap,
   type TouchButton,
   type VariableValue,
+  type RuleValue,
 } from '../core/schema';
 
 /**
@@ -3996,6 +3997,14 @@ function anchoredCoord(at: string, axis: 'x' | 'y', by: number): string {
   return by === 0 ? `${at}.${axis}` : `${at}.${axis} ${by < 0 ? '-' : '+'} ${num(Math.abs(by))}`;
 }
 
+/** Read at the point of use, including writes by earlier actions in this rule. */
+function ruleValueExpression(value: RuleValue, ctx: EmitContext): string {
+  if (typeof value !== 'object') return variableLiteral(value);
+  const source = ctx.variables.get(value.variableId);
+  if (!source) throw new Error('Missing rule source variable');
+  return `this.registry.get(${str(source.key)})`;
+}
+
 /** One action, as the statements it emits. */
 function ruleActionLines(
   action: RuleAction,
@@ -4283,7 +4292,7 @@ function ruleActionLines(
       const key = ctx.variables.get(action.variableId)?.key;
       return key === undefined
         ? []
-        : [`this.registry.set(${str(key)}, ${variableLiteral(action.value)});`];
+        : [`this.registry.set(${str(key)}, ${ruleValueExpression(action.value, ctx)});`];
     }
 
     case 'addVar': {
@@ -4346,7 +4355,7 @@ function ruleBodyLines(
     // comparison that does not parse.
     return (
       `this.registry.get(${str(key)}) ${RULE_OPERATOR_JS[condition.op]} ` +
-      variableLiteral(condition.value)
+      ruleValueExpression(condition.value, ctx)
     );
   });
   return [`if (${tests.join(' && ')}) {`, ...body.map((line) => `  ${line}`), '}'];

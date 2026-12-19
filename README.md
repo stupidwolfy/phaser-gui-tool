@@ -201,6 +201,11 @@ on a desktop.
   scene`. The rule runs on every change from 10 upwards rather than only the first time, so
   a one-shot ending is a rule that also switches scene. Nothing is checked frame by frame —
   the game is told when the number moves
+- **Keep a best score**: create two number variables, Score and Best. Tick *remembered
+  between plays* for Best only. On a finish rule add a check, choose Score, *is over*,
+  and Best as the source. Choose *Set a variable*, target Best and pick Score as its
+  source. A retry can now *Reset unsaved variables* without losing the record. The source
+  picker also supports text variables of the same type and keeps *Fixed value* for literals.
 - **Show what the game counts**: a variable can hold a line of text as well as a number, and
   a rule that sets an object's text can put a variable's value on the end of it — so a text
   object reading `Score: 0` in the editor reads `Score: 7` in the game. The editor leaves the

@@ -3737,6 +3737,31 @@ export const RULE_OPERATORS: readonly RuleOperator[] = [
  */
 export const TEXT_OPERATORS: readonly RuleOperator[] = ['eq', 'ne'];
 
+/** Resolve by ID so renaming either variable preserves the connection. */
+export function compatibleSource(project: Project, targetId: string, value: unknown): value is { variableId: string } {
+  if (!value || typeof value !== 'object' || !('variableId' in value)) return false;
+  if (typeof value.variableId !== 'string' || value.variableId === targetId) return false;
+  const target = findVariable(project, targetId);
+  const source = findVariable(project, value.variableId);
+  return !!target && !!source && variableKindOf(target) === variableKindOf(source);
+}
+
+/** A kind change would silently invalidate a linked rule. Disconnect it first. */
+export function linkedVariableIds(project: Project): Set<string> {
+  const ids = new Set<string>();
+  for (const scene of project.scenes) {
+    for (const rule of rulesOf(project, scene)) {
+      for (const row of [...rule.conditions, ...rule.do]) {
+        if ('kind' in row && row.kind !== 'setVar') continue;
+        if (typeof row.value !== 'object') continue;
+        ids.add(row.variableId);
+        ids.add(row.value.variableId);
+      }
+    }
+  }
+  return ids;
+}
+
 /**
  * What each comparison is written as in JavaScript.
  *
@@ -3794,8 +3819,11 @@ export interface RuleCondition {
    * comparison JavaScript performs and nobody asks for, and an ordering test on
    * text is therefore refused on read rather than repaired — see `rulesOf`.
    */
-  value: VariableValue;
+  value: RuleValue;
 }
+
+/** A literal or a read of another variable at the moment the rule runs. */
+export type RuleValue = VariableValue | { variableId: string };
 
 /**
  * One thing a rule does.
@@ -4040,7 +4068,7 @@ export type RuleAction =
   | { kind: 'cameraPan'; x: number; y: number; duration: number; ease: TweenEase }
   | { kind: 'cameraZoom'; zoom: number; duration: number; ease: TweenEase }
   /** The value is in the variable's own kind; `addVar` below stays arithmetic. */
-  | { kind: 'setVar'; variableId: string; value: VariableValue }
+  | { kind: 'setVar'; variableId: string; value: RuleValue }
   | { kind: 'addVar'; variableId: string; by: number }
   /**
    * Put every remembered variable back to the value it starts at: a "reset
@@ -4438,6 +4466,12 @@ function ruleConditionsOf(raw: unknown, project: Project): RuleCondition[] | nul
     // the rule fire always. Coercing is refused for the same reason — a repair
     // that *invents* a comparison is a repair that widens.
     const kind = variableKindOf(variable);
+    if (typeof row.value === 'object' && row.value !== null) {
+      if (!compatibleSource(project, row.variableId, row.value)) return null;
+      if (kind === 'text' && !TEXT_OPERATORS.includes(row.op)) return null;
+      conditions.push({ variableId: row.variableId, op: row.op, value: { variableId: row.value.variableId } });
+      continue;
+    }
     if (kind === 'text') {
       if (typeof row.value !== 'string') return null;
       // Only equality means anything about text. An ordering operator is
@@ -4814,6 +4848,12 @@ function ruleActionsOf(
           break;
         }
 
+        if (typeof row.value === 'object' && row.value !== null) {
+          if (!compatibleSource(project, variableId, row.value)) return [];
+          actions.push({ kind: 'setVar', variableId, value: { variableId: row.value.variableId } });
+          break;
+        }
+
         // A value of the wrong kind is the same reach again: setting a score to
         // `"ten"` is not a thing to repair, and dropping the action alone would
         // leave the rest of the project testing a number nothing writes.
@@ -4993,7 +5033,9 @@ export function ruleNames(rule: SceneRule, nodeId: string): boolean {
  */
 export function ruleUsesVariable(rule: SceneRule, variableId: string): boolean {
   if (rule.when.kind === 'varChange' && rule.when.variableId === variableId) return true;
-  if (rule.conditions.some((condition) => condition.variableId === variableId)) return true;
+  const reads = (value: RuleValue) => typeof value === 'object' && value?.variableId === variableId;
+  if (rule.conditions.some((condition) => condition.variableId === variableId || reads(condition.value))) return true;
+  if (rule.do.some((action) => action.kind === 'setVar' && reads(action.value))) return true;
   return rule.do.some(
     (action) => 'variableId' in action && action.variableId === variableId,
   );

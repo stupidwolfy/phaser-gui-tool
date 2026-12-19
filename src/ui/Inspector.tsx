@@ -33,6 +33,9 @@ import {
   canBeTapped,
   canHavePhysics,
   coerceVariableValue,
+  compatibleSource,
+  linkedVariableIds,
+  type RuleValue,
   collidableNodes,
   collidersNaming,
   collidersOf,
@@ -604,6 +607,49 @@ function ProjectSettingsSection() {
   );
 }
 
+function retargetValue(project: Project, id: string, value: RuleValue): RuleValue {
+  const target = findVariable(project, id);
+  if (!target) return value;
+  if (typeof value === 'object') return compatibleSource(project, id, value) ? value : target.value;
+  return coerceVariableValue(value, variableKindOf(target));
+}
+
+function RuleValueField({ project, targetId, label, literalLabel, value, onChange }: {
+  project: Project;
+  targetId: string;
+  label: string;
+  literalLabel: string;
+  value: RuleValue;
+  onChange: (value: RuleValue) => void;
+}) {
+  const target = findVariable(project, targetId);
+  if (!target) return null;
+  const sources = project.variables.filter((v) =>
+    v.id !== targetId && variableKindOf(v) === variableKindOf(target),
+  );
+  return (
+    <>
+      {sources.length > 0 && (
+        <SelectField
+          label={`${label} source`}
+          value={typeof value === 'object' ? value.variableId : ''}
+          options={[
+            { value: '', label: 'Fixed value' },
+            ...sources.map((v) => ({ value: v.id, label: v.name })),
+          ]}
+          onChange={(variableId) => onChange(variableId ? { variableId } : target.value)}
+        />
+      )}
+      {typeof value === 'string' && (
+        <TextField label={literalLabel} value={value} onChange={onChange} />
+      )}
+      {typeof value === 'number' && (
+        <NumberField label={literalLabel} value={value} onChange={onChange} />
+      )}
+    </>
+  );
+}
+
 function VariablesSection() {
   const project = useEditorStore((s) => s.project);
   const variables = project.variables;
@@ -618,6 +664,7 @@ function VariablesSection() {
   // because it builds a fresh Map every call — the `tileMapOf` trap, and the
   // reason every reader in `schema.ts` carries that warning.
   const keys = variableKeysOf(project);
+  const linked = linkedVariableIds(project);
 
   return (
     <Section title="Variables" summary={summary.variablesSummary(variables)}>
@@ -648,13 +695,16 @@ function VariablesSection() {
               <SelectField
                 label={`Variable ${index + 1} holds`}
                 value={kind}
-                options={VARIABLE_KINDS.map((option) => ({
+                options={VARIABLE_KINDS.filter((option) => option === kind || !linked.has(variable.id)).map((option) => ({
                   value: option,
                   label: option === 'text' ? 'Text' : 'Number',
                 }))}
                 onChange={(next) => setVariableKind(variable.id, next as VariableKind)}
               />
             </div>
+            {linked.has(variable.id) && (
+              <p className="hint">Switch linked rule sources to Fixed value before changing this type.</p>
+            )}
             {/* "starts at", not "Value": it is the value the game *begins*
                 with, set once per game rather than once per scene, and a row
                 labelled Value would say the opposite of what the helper does.
@@ -1056,10 +1106,7 @@ function RuleCard({ rule, index }: { rule: SceneRule; index: number }) {
                           nextText && condition.op !== 'eq' && condition.op !== 'ne'
                             ? 'eq'
                             : condition.op,
-                        value: coerceVariableValue(
-                          condition.value,
-                          nextText ? 'text' : 'number',
-                        ),
+                        value: retargetValue(project, variableId, condition.value),
                       });
                     }}
                   />
@@ -1076,20 +1123,14 @@ function RuleCard({ rule, index }: { rule: SceneRule; index: number }) {
                   />
                 </div>
                 <div className="field-row">
-                  {/* One label for both kinds, because it is one question. */}
-                  {text ? (
-                    <TextField
-                      label={`Rule ${index} check ${at + 1} value`}
-                      value={String(condition.value)}
-                      onChange={(value) => updateRuleCondition(rule.id, at, { value })}
-                    />
-                  ) : (
-                    <NumberField
-                      label={`Rule ${index} check ${at + 1} value`}
-                      value={Number(condition.value)}
-                      onChange={(value) => updateRuleCondition(rule.id, at, { value })}
-                    />
-                  )}
+                  <RuleValueField
+                    project={project}
+                    targetId={condition.variableId}
+                    label={`Rule ${index} check ${at + 1}`}
+                    literalLabel={`Rule ${index} check ${at + 1} value`}
+                    value={condition.value}
+                    onChange={(value) => updateRuleCondition(rule.id, at, { value })}
+                  />
                   <button
                     className="icon-btn icon-btn--danger"
                     onClick={() => removeRuleCondition(rule.id, at)}
@@ -1944,47 +1985,31 @@ function ActionFields({
         </>
       );
 
-    case 'setVar': {
-      const written = findVariable(project, action.variableId);
-      const text = written !== undefined && variableKindOf(written) === 'text';
+    case 'setVar':
       return (
-        <div className="field-row">
-          <SelectField
-            label={`${label} variable`}
-            value={action.variableId}
-            options={project.variables.map((variable) => ({
-              value: variable.id,
-              label: variable.name,
-            }))}
-            // The value moves with the variable in one patch, the condition
-            // picker's rule: a number written into a text variable is an action
-            // `rulesOf` refuses, and it refuses the whole rule with it.
-            onChange={(variableId) => {
-              const next = findVariable(project, variableId);
-              const nextText = next !== undefined && variableKindOf(next) === 'text';
-              onChange({
-                ...action,
-                variableId,
-                value: coerceVariableValue(action.value, nextText ? 'text' : 'number'),
-              });
-            }}
-          />
-          {text ? (
-            <TextField
-              label={`${label} to`}
-              value={String(action.value)}
+        <>
+          <div className="field-row">
+            <SelectField
+              label={`${label} variable`}
+              value={action.variableId}
+              options={project.variables.map((v) => ({ value: v.id, label: v.name }))}
+              onChange={(variableId) => onChange({
+                ...action, variableId, value: retargetValue(project, variableId, action.value),
+              })}
+            />
+          </div>
+          <div className="field-row">
+            <RuleValueField
+              project={project}
+              targetId={action.variableId}
+              label={label}
+              literalLabel={`${label} to`}
+              value={action.value}
               onChange={(value) => onChange({ ...action, value })}
             />
-          ) : (
-            <NumberField
-              label={`${label} to`}
-              value={Number(action.value)}
-              onChange={(value) => onChange({ ...action, value })}
-            />
-          )}
-        </div>
+          </div>
+        </>
       );
-    }
 
     case 'addVar': {
       // Only a number variable, because `registry.inc` on text is arithmetic on

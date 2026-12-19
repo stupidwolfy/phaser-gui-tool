@@ -1,5 +1,5 @@
 import { inspectorSectionFor } from './sections';
-import { SCHEMA_VERSION, PROJECT_SETTINGS_SECTION, projectSettingsOf, usableViewport, type GameObjectNode, type Project, type SceneDoc, type ValidationIssue } from './schema';
+import { compatibleSource, SCHEMA_VERSION, PROJECT_SETTINGS_SECTION, projectSettingsOf, usableViewport, type GameObjectNode, type Project, type SceneDoc, type ValidationIssue } from './schema';
 export type { ValidationIssue } from './schema';
 
 export const blockingIssues = (issues: readonly ValidationIssue[]): ValidationIssue[] =>
@@ -96,6 +96,21 @@ export function validateProject(project: Project): ValidationIssue[] {
     visit(nodes, base);
   };
   project.scenes.forEach((scene, index) => {
+    if (Array.isArray(scene.rules)) scene.rules.forEach((rule, at) => {
+      const checks = Array.isArray(rule?.conditions) ? rule.conditions : [];
+      const actions = Array.isArray(rule?.do) ? rule.do.filter((a) => a?.kind === 'setVar') : [];
+      for (const row of [...checks, ...actions]) {
+        if (!row?.value || typeof row.value !== 'object') continue;
+        if (!compatibleSource(project, row.variableId, row.value)) {
+          add({
+            code: 'reference.rule-source-invalid', severity: 'warning', sceneId: scene.id,
+            message: 'A rule source is missing or incompatible. The game ignores this rule.',
+            fieldPath: `scenes.${index}.rules.${at}`, inspectorSection: 'Rules', blocksExport: false,
+          });
+          break;
+        }
+      }
+    });
     walk(scene.children, scene, `scenes.${index}.children`);
     if (!(scene.width > 0) || !(scene.height > 0)) add({ code: 'config.scene-size-invalid', severity: 'error', message: 'Scene width and height must be positive.', sceneId: scene.id, fieldPath: `scenes.${index}`, inspectorSection: 'Scene', blocksExport: true });
     if (!HEX.test(scene.backgroundColor)) add({ code: 'value.color-malformed', severity: 'warning', message: 'Scene background is not a six-digit hex colour; the export uses a default.', sceneId: scene.id, fieldPath: `scenes.${index}.backgroundColor`, inspectorSection: 'Scene', blocksExport: false });
