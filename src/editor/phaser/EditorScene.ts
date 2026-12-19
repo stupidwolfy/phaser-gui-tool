@@ -3335,8 +3335,16 @@ export class EditorScene extends Phaser.Scene {
     const { project } = useEditorStore.getState();
     const scene = activeScene(project);
     const { zoom } = this.cameras.main;
-    // Laid out against the game's canvas, the exporter's `ctx.viewport` rule.
-    const buttons = touchZonesOf(scene, gameViewportOf(project, scene));
+    // Map screen-space controls into the same world rectangle as drawCamera.
+    const viewport = gameViewportOf(project, scene);
+    const view = cameraViewOf(scene, viewport);
+    const scale = view.width / viewport.width;
+    const buttons = touchZonesOf(scene, viewport).map((button) => ({
+      ...button,
+      x: view.x + button.x * scale,
+      y: view.y + button.y * scale,
+      radius: button.radius * scale,
+    }));
     const signature = buttons.length
       ? `${zoom}:${buttons.map((b) => `${b.key}@${b.x},${b.y}/${b.radius}`).join('|')}`
       : '';

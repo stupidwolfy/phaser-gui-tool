@@ -2428,8 +2428,7 @@ const TOUCH_STATE_TYPE =
  * wall of numbers. It answers with the flags `update()` reads, so the whole
  * feature is one line in `create()` and one condition per direction.
  *
- * Three things in here are not stylistic, and each one's absence is a bug that
- * only shows up on a phone:
+ * These details keep controls usable on a phone.
  *
  * - `addPointer(2)`. Phaser tracks a single active pointer unless it is asked
  *   for more, so without this the second finger is simply never delivered and
@@ -2438,7 +2437,9 @@ const TOUCH_STATE_TYPE =
  * - `setScrollFactor(0)`. It is what makes these a HUD rather than three
  *   objects sitting in the level, and it is the first one this exporter has
  *   ever emitted. Without it the buttons scroll away the moment the camera
- *   follows anything.
+ *   follows anything. Scroll factor does not cancel camera zoom, so the
+ *   circle and its label also need the inverse transform about the viewport
+ *   centre. Phaser applies that transform to the circle's hit area too.
  * - `pointerout` and `pointerupoutside` beside `pointerup`. A finger that
  *   slides off a button never fires `pointerup` *on that button*, so the
  *   direction would stay held for the rest of the game.
@@ -2480,12 +2481,26 @@ function buildTouchHelper(fn: string, language: SceneLanguage, indent: string): 
     "    circle.on('pointerup', () => { state[button.key] = false; });",
     "    circle.on('pointerout', () => { state[button.key] = false; });",
     "    circle.on('pointerupoutside', () => { state[button.key] = false; });",
-    '    scene.add',
+    '    const label = scene.add',
     "      .text(button.x, button.y, button.label, { color: '#ffffff' })",
     '      .setFontSize(Math.round(button.radius))',
     '      .setOrigin(0.5)',
     '      .setScrollFactor(0)',
     '      .setDepth(10001);',
+    '    const camera = scene.cameras.main;',
+    '    let lastZoom = 1;',
+    '    const place = () => {',
+    '      if (camera.zoom === lastZoom) return;',
+    '      lastZoom = camera.zoom;',
+    '      const scale = 1 / lastZoom;',
+    '      const x = camera.width / 2 + (button.x - camera.width / 2) * scale;',
+    '      const y = camera.height / 2 + (button.y - camera.height / 2) * scale;',
+    '      circle.setPosition(x, y).setScale(scale);',
+    '      label.setPosition(x, y).setScale(scale);',
+    '    };',
+    '    place();',
+    "    scene.events.on('prerender', place);",
+    "    scene.events.once('shutdown', () => scene.events.off('prerender', place));",
     '  }',
     '  return state;',
     '}',

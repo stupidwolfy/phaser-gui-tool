@@ -386,12 +386,11 @@ a jump speed. Green arrows on the body outline say which object the keys drive. 
 `update()` method that reads the keys and sets a velocity, with the jump gated on there being
 something underneath — which is what the solid tiles and the collisions are for.
 
-**Touch controls.** Tick **On-screen buttons** beside the keys and the exported game draws a
-D-pad and — for a platformer — a jump button over its canvas, so what you built on a phone
-plays on one. The buttons are the game's, not the editor's: orange rings on the canvas show
-where they will land, and nothing here presses them. There is one set per scene, sized
-against the scene rectangle, and the keys still work alongside them — one export plays on a
-desktop and on a phone.
+**Touch controls.** Tick **On-screen buttons** under Player controls to add a D-pad
+and, for a platformer, a jump button. Orange rings in the editor show where the buttons
+start inside the camera frame. In Play and in the exported game, the buttons stay the
+same size and in the same place on screen as the camera follows the player or zooms.
+The keyboard still works alongside them.
 
 None of it runs in the editor. Nothing moves, nothing collides and no key does anything
 while you are placing objects: the document is what you are editing. Choose **Play game** to
