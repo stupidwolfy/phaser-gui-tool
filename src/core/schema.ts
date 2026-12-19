@@ -3831,6 +3831,7 @@ export interface RuleCondition {
 export type RuleAction =
   | { kind: 'startScene'; sceneId: string }
   | { kind: 'restartScene' }
+  | { kind: 'resetRun' }
   | { kind: 'destroy'; nodeId: string }
   | { kind: 'setVisible'; nodeId: string; visible: boolean }
   /**
@@ -4126,6 +4127,7 @@ export const RULE_ACTION_KINDS: readonly RuleAction['kind'][] = [
   'setVar',
   'addVar',
   // With the variable verbs, since it is one: it writes every remembered one.
+  'resetRun',
   'resetPersisted',
   'startScene',
   'restartScene',
@@ -4472,6 +4474,10 @@ function ruleActionsOf(
     switch (row.kind) {
       case 'restartScene':
         actions.push({ kind: 'restartScene' });
+        break;
+
+      case 'resetRun':
+        if (project.variables.some((v) => v.persist !== true)) actions.push({ kind: 'resetRun' });
         break;
 
       case 'resetPersisted':

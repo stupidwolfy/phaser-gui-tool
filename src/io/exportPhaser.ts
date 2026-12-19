@@ -4279,6 +4279,13 @@ function ruleActionLines(
       return key === undefined ? [] : [`this.registry.inc(${str(key)}, ${num(action.by)});`];
     }
 
+    case 'resetRun':
+      return [...ctx.variables.values()]
+        .filter(({ variable }) => variable.persist !== true)
+        .map(({ variable, key }) =>
+          `this.registry.set(${str(key)}, ${variableLiteral(variable.value)});`,
+        );
+
     case 'resetPersisted':
       // One `set` per remembered variable, back to what it starts at, which is
       // exactly the line a `setVar` emits. The save listener `initVariables`

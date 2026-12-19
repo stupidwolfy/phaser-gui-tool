@@ -159,7 +159,9 @@ on a desktop.
   it somewhere, zoom it in or out, each over a time and an easing you set. Declare
   those numbers under Variables — a score, a lives count — and a rule can check one before
   it runs (`only if Score is at least 3`). Variables survive a change of scene, so a score
-  carries from level to level. The editor never runs a rule, because a rule deletes things:
+  carries from level to level. For a Try Again button, add **Reset unsaved variables**
+  before **Restart this scene** or **Go to a scene**. This restores starting numbers and
+  text while keeping remembered values such as a best score. The editor never runs a rule, because a rule deletes things:
   choose **Play game** and the game does
 - **Build things while the game runs**: pick *Build a prefab* as a rule's action and say
   where. A ring on the canvas shows the spot — the editor never builds anything there, so what
