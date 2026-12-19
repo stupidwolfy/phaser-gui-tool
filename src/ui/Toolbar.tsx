@@ -9,6 +9,7 @@ export interface ToolbarActions {
   onExportSceneTs: () => void;
   onExportSceneJs: () => void;
   onExportHtml: () => void;
+  onExportOffline: () => void;
   onExportBundle: () => void;
 }
 
@@ -283,10 +284,18 @@ export function Toolbar({
           <button
             className="btn"
             onClick={actions.onExportHtml}
-            title="Export a self-contained game page"
+            title="Export a smaller game page that loads Phaser from the internet"
             aria-label="Export runnable HTML page"
           >
             .html
+          </button>
+          <button
+            className="btn"
+            onClick={actions.onExportOffline}
+            title="Include Phaser so the game plays without internet access"
+            aria-label="Export offline HTML game"
+          >
+            Offline
           </button>
           <button
             className="btn"
@@ -379,13 +388,16 @@ export function FilePanel({ actions }: { actions: ToolbarActions }) {
         <button className="btn btn--block" onClick={actions.onExportHtml}>
           Playable game page (.html)
         </button>
+        <button className="btn btn--block" onClick={actions.onExportOffline}>
+          Offline game (.html)
+        </button>
         <button className="btn btn--block" onClick={actions.onExportBundle}>
           Project bundle (.zip)…
         </button>
       </div>
       <p className="hint">
         The .ts and .js files are ES modules that drop into an existing Phaser project.
-        The .html needs nothing — open it in a browser and the scene runs. The bundle
+        Playable game page loads Phaser online. Offline game includes Phaser in a larger file. The bundle
         is a ready-to-build project with every image, sound and font as a file.
       </p>
 

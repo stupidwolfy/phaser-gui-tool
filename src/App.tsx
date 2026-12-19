@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type Phaser from 'phaser';
+import phaserRuntimeUrl from '../node_modules/phaser/dist/phaser.min.js?url';
+import phaserLicense from '../node_modules/phaser/LICENSE.md?raw';
 import { useEditorStore } from './core/store';
 import { clearDraft, loadDraft, scheduleDraftSave } from './io/autosave';
-import { ProjectParseError, downloadFile, openProject, saveProject } from './io/fileIO';
+import { ProjectParseError, downloadFile, encodeDataUrl, openProject, saveProject } from './io/fileIO';
 import {
   exportFileName,
   generateRunnableHtml,
@@ -340,15 +342,27 @@ export default function App() {
     [notify],
   );
 
-  const handleExportHtml = useCallback(() => {
+  const handleExportHtml = useCallback(async (offline: boolean) => {
     const { project } = useEditorStore.getState();
-    const name = exportFileName(project, '.html');
+    const name = exportFileName(project, offline ? '.offline.html' : '.html');
     try {
       useEditorStore.getState().showValidationIssues(validateProject(project));
-      downloadFile(generateRunnableHtml(project), name, 'text/html');
+      let runtime: string | undefined;
+      if (offline) {
+        // Only read the editor's own runtime, never a URL from the project.
+        // Data URLs keep the library bytes out of the HTML parser.
+        const response = await fetch(phaserRuntimeUrl);
+        if (!response.ok || !response.headers.get('content-type')?.includes('javascript')) {
+          throw new Error('Phaser runtime unavailable');
+        }
+        const script = new Blob([`/*! ${phaserLicense} */\n`, await response.blob()]);
+        runtime = encodeDataUrl('text/javascript', new Uint8Array(await script.arrayBuffer()));
+      }
+      downloadFile(generateRunnableHtml(project, runtime), name, 'text/html');
       notify(`Exported playable game page ${name}`);
     } catch (error) {
       if (error instanceof ProjectValidationError) notify('Export blocked by validation errors.');
+      else if (offline) notify('Offline export failed. Reload the editor and try again.');
       else throw error;
     }
   }, [notify]);
@@ -357,7 +371,8 @@ export default function App() {
     onNew: handleNew,
     onExportSceneTs: () => handleExportScene('ts'),
     onExportSceneJs: () => handleExportScene('js'),
-    onExportHtml: handleExportHtml,
+    onExportHtml: () => void handleExportHtml(false),
+    onExportOffline: () => void handleExportHtml(true),
     onExportBundle: () => useEditorStore.getState().setBundleDialogOpen(true),
     onOpen: () => void handleOpen(),
     onSave: () => void handleSave(false),
