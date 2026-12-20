@@ -61,6 +61,7 @@ import {
   guidesOf,
   hasPersistedVariables,
   isDefaultCamera,
+  progressFraction,
   labelFormatOf,
   labelOf,
   MAX_DECIMALS,
@@ -4007,6 +4008,8 @@ function NodeInspector({ node }: { node: GameObjectNode }) {
   const project = useEditorStore((s) => s.project);
 
   const setProp = (patch: Record<string, unknown>) => updateProps(node.id, patch);
+  const progress = node.type === 'rectangle' ? node.props.progress : undefined;
+  const numbers = project.variables.filter(v => typeof v.value === 'number');
 
   return (
     <div className="panel">
@@ -4120,6 +4123,33 @@ function NodeInspector({ node }: { node: GameObjectNode }) {
             max={1}
             onChange={(alpha) => setProp({ alpha })}
           />
+          {node.type === 'rectangle' && <>
+            <SelectField
+              label="Progress variable"
+              value={progress?.variableId ?? ''}
+              options={[
+                { value: '', label: 'None' },
+                ...(progress && !numbers.some(v => v.id === progress.variableId)
+                  ? [{ value: progress.variableId, label: 'Unavailable' }] : []),
+                ...numbers.map(v => ({ value: v.id, label: v.name })),
+              ]}
+              onChange={variableId => setProp({
+                progress: variableId ? { min: 0, max: 100, ...progress, variableId } : undefined,
+              })}
+            />
+            {!numbers.length && <p className="hint">Add a number in Variables to make a progress bar.</p>}
+            {progress && <>
+              <NumberField label="Bar minimum" value={progress.min}
+                onChange={min => setProp({ progress: { ...progress, min } })} />
+              <NumberField label="Bar maximum" value={progress.max}
+                onChange={max => setProp({ progress: { ...progress, max } })} />
+              <p className="hint">
+                {progressFraction(node.props, findVariable(project, progress.variableId)) === null
+                  ? 'Choose a number and a maximum above the minimum to activate the bar.'
+                  : 'Fills from left to right. Set scroll factor to 0 to pin it to the screen.'}
+              </p>
+            </>}
+          </>}
         </Section>
       )}
 
