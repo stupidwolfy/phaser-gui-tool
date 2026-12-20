@@ -23,6 +23,8 @@ import {
   formatVariable,
   frameGridOf,
   guidesOf,
+  findVariable,
+  progressFraction,
   labelOf,
   resolveFrame,
   isDefaultCamera,
@@ -1736,6 +1738,7 @@ export class EditorScene extends Phaser.Scene {
    * the inspector, which is what `applyTextStyle`'s cache is for instead.
    */
   private shapeOf(node: GameObjectNode): string | undefined {
+    if (node.type === 'rectangle' && node.props.progress) return 'progress';
     // A panel and a tile sprite both build their geometry from the texture when
     // they are constructed — the nine-slice its vertices, the tile sprite its
     // fill pattern — so re-pointing either at another image or another frame is
@@ -3981,7 +3984,9 @@ export class EditorScene extends Phaser.Scene {
 
     switch (node.type) {
       case 'rectangle':
-        object = this.add.rectangle(0, 0, node.props.width, node.props.height);
+        object = node.props.progress
+          ? this.add.container(0, 0, [this.add.rectangle(), this.add.rectangle().setOrigin(0, 0.5)])
+          : this.add.rectangle(0, 0, node.props.width, node.props.height);
         break;
       case 'ellipse':
         object = this.add.ellipse(0, 0, node.props.width, node.props.height);
@@ -4196,6 +4201,16 @@ export class EditorScene extends Phaser.Scene {
     switch (node.type) {
       case 'rectangle':
       case 'ellipse': {
+        if (node.type === 'rectangle' && object instanceof Phaser.GameObjects.Container && node.props.progress) {
+          const { width, height, fill, progress } = node.props;
+          const fraction = progressFraction(node.props, findVariable(this.syncing, progress.variableId));
+          const [track, bar] = object.list as Phaser.GameObjects.Rectangle[];
+          track.setSize(width, height).setFillStyle(hexToNumber(fill), fraction === null ? 0 : 0.22);
+          bar.setPosition(-width / 2, 0).setSize(width, height)
+            .setFillStyle(hexToNumber(fill)).setScale(fraction ?? 1, 1);
+          this.publishContainerBounds(object, key, new Phaser.Geom.Rectangle(-width / 2, -height / 2, width, height));
+          break;
+        }
         const shape = object as Phaser.GameObjects.Rectangle | Phaser.GameObjects.Ellipse;
         // Alpha is the object's now, written once above for every type — so
         // the fill carries the colour and nothing else.

@@ -787,7 +787,18 @@ export interface Transform {
   scaleY: number;
 }
 
+/** A missing or invalid binding leaves the original rectangle intact. */
+export function progressFraction(props: RectangleProps, variable?: ProjectVariable): number | null {
+  const range = props.progress;
+  const value = variable?.value;
+  if (!range || typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const { min, max } = range;
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min || !Number.isFinite(max - min)) return null;
+  return Math.min(1, Math.max(0, (value - min) / (max - min)));
+}
+
 export interface RectangleProps {
+  progress?: { variableId: string; min: number; max: number };
   width: number;
   height: number;
   fill: string; // '#rrggbb'

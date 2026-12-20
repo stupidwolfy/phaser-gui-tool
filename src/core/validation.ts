@@ -1,5 +1,5 @@
 import { inspectorSectionFor } from './sections';
-import { compatibleSource, SCHEMA_VERSION, PROJECT_SETTINGS_SECTION, projectSettingsOf, usableViewport, type GameObjectNode, type Project, type SceneDoc, type ValidationIssue } from './schema';
+import { findVariable, progressFraction, compatibleSource, SCHEMA_VERSION, PROJECT_SETTINGS_SECTION, projectSettingsOf, usableViewport, type GameObjectNode, type Project, type SceneDoc, type ValidationIssue } from './schema';
 export type { ValidationIssue } from './schema';
 
 export const blockingIssues = (issues: readonly ValidationIssue[]): ValidationIssue[] =>
@@ -91,6 +91,14 @@ export function validateProject(project: Project): ValidationIssue[] {
       if ('prefabId' in props) ref(props.prefabId, prefabs.has(String(props.prefabId)), 'reference.prefab-missing', 'props.prefabId', 'Prefab');
       if ('followId' in props) ref(props.followId, nodeIds.has(String(props.followId)), 'reference.object-missing', 'props.followId', 'Object');
       if (node.type === 'text' && node.props.label) ref(node.props.label.variableId, variables.has(node.props.label.variableId), 'reference.variable-missing', 'props.label.variableId', 'Variable');
+      if (node.type === 'rectangle' && node.props.progress &&
+          progressFraction(node.props, findVariable(project, node.props.progress.variableId)) === null) {
+        add({
+          ...common, code: 'reference.progress-invalid', severity: 'warning', blocksExport: false,
+          message: 'Choose a numeric variable and an increasing bar range. Until then this draws as a plain rectangle.',
+          fieldPath: `${at}.props.progress`, inspectorSection: inspectorSectionFor(node.type, 'props.progress'),
+        });
+      }
       if ('children' in node) visit(node.children, `${at}.children`);
     });
     visit(nodes, base);

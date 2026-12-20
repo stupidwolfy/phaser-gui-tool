@@ -137,6 +137,13 @@ on a desktop.
   `this.cameras.main.setScroll(...)` / `setZoom(...)` / `startFollow(...)`. Nothing here
   moves your own view of the scene — pan and pinch as usual, and press ⤢ to see all of it
   again
+- To show health or progress, add a numeric game variable, select a **Rectangle** and
+  choose its **Progress variable** in the inspector. Set **Bar minimum** and **Bar maximum**
+  for empty and full. The fill grows from the left over a faint track. Out-of-range
+  values stop at either end without changing the variable. A missing or nonnumeric
+  variable or an invalid range leaves a plain rectangle and a warning. Choose **None**
+  to unbind it. For a fresh health bar on retry, use **Reset unsaved variables** before
+  **Restart this scene** and leave health unsaved. Saved variables keep their values.
 - Decide what the camera carries with it: under **Scroll** in the inspector, a scroll
   factor of 1 means the object sits in the world and the camera moves past it, 0 pins it
   to the camera — a score, a health bar or a pause button that stays in its corner while

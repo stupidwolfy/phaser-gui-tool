@@ -21,6 +21,7 @@ import {
   fontStackOf,
   frameGridOf,
   isDefaultCamera,
+  progressFraction,
   labelFormatOf,
   physicsOf,
   resolveFrame,
@@ -1043,7 +1044,7 @@ function buildKeyHelper(fn: string, language: SceneLanguage, indent: string): st
 function buildTapHelper(fn: string, language: SceneLanguage, indent: string): string {
   const typed = language === 'ts';
   const signature = typed
-    ? `function ${fn}(\n  object: Phaser.GameObjects.Shape | Phaser.GameObjects.Sprite |\n    Phaser.GameObjects.Image | Phaser.GameObjects.Text |\n    Phaser.GameObjects.NineSlice | Phaser.GameObjects.TileSprite,\n  round: boolean,\n  handler: () => void,\n): void {`
+    ? `function ${fn}(\n  object: Phaser.GameObjects.Shape | Phaser.GameObjects.Sprite |\n    Phaser.GameObjects.Image | Phaser.GameObjects.Text |\n    Phaser.GameObjects.NineSlice | Phaser.GameObjects.TileSprite | Phaser.GameObjects.Container,\n  round: boolean,\n  handler: () => void,\n): void {`
     : `function ${fn}(object, round, handler) {`;
   const lines = [
     signature,
@@ -2134,6 +2135,7 @@ function buildFitHelper(fn: string, language: SceneLanguage, indent: string): st
     ? `function ${fn}(\n` +
       '  object:\n' +
       '    | Phaser.GameObjects.Shape\n' +
+      '    | Phaser.GameObjects.Container\n' +
       '    | Phaser.GameObjects.Sprite\n' +
       '    | Phaser.GameObjects.Text\n' +
       '    | Phaser.GameObjects.NineSlice\n' +
@@ -2209,6 +2211,7 @@ function buildCircleHelper(fn: string, language: SceneLanguage, indent: string):
     ? `function ${fn}(\n` +
       '  object:\n' +
       '    | Phaser.GameObjects.Shape\n' +
+      '    | Phaser.GameObjects.Container\n' +
       '    | Phaser.GameObjects.Sprite\n' +
       '    | Phaser.GameObjects.Text\n' +
       '    | Phaser.GameObjects.NineSlice\n' +
@@ -2286,6 +2289,7 @@ function buildMatterHelper(
       '  scene: Phaser.Scene,\n' +
       '  object:\n' +
       '    | Phaser.GameObjects.Shape\n' +
+      '    | Phaser.GameObjects.Container\n' +
       '    | Phaser.GameObjects.Sprite\n' +
       '    | Phaser.GameObjects.Text\n' +
       '    | Phaser.GameObjects.NineSlice\n' +
@@ -2906,8 +2910,36 @@ function constructorFor(node: GameObjectNode, ctx: EmitContext): string | null {
   const { assets: used, animations, receiver } = ctx;
 
   switch (node.type) {
-    case 'rectangle':
+    case 'rectangle': {
+      if (node.props.progress) {
+        const { progress, width, height, fill } = node.props;
+        const source = ctx.variables.get(progress.variableId);
+        if (source && progressFraction(node.props, source.variable) !== null) {
+          const size = `${num(width)}, ${num(height)}`;
+          const shape = `${receiver}.add.rectangle`;
+          const color = hexLiteral(fill);
+          const event = str('changedata-' + source.key);
+          // Keep transforms, input and physics on the full track. Only its child scales.
+          return [
+            `(() => {`,
+            `  const group = ${receiver}.add.container(${num(x)}, ${num(y)}).setSize(${size});`,
+            `  const track = ${shape}(0, 0, ${size}, ${color}, 0.22);`,
+            `  const bar = ${shape}(${num(-width / 2)}, 0, ${size}, ${color}).setOrigin(0, 0.5);`,
+            `  const refresh = () => {`,
+            `    const value = ${receiver}.registry.get(${str(source.key)});`,
+            `    const ratio = (value - (${progress.min})) / ${progress.max - progress.min};`,
+            `    bar.setScale(Number.isFinite(value) ? Math.min(1, Math.max(0, ratio)) : 0, 1);`,
+            `  };`,
+            `  refresh();`,
+            `  ${receiver}.registry.events.on(${event}, refresh);`,
+            `  group.once('destroy', () => ${receiver}.registry.events.off(${event}, refresh));`,
+            `  return group.add([track, bar]);`,
+            `})()`,
+          ].join('\n    ');
+        }
+      }
       return `${receiver}.add.rectangle(${num(x)}, ${num(y)}, ${num(node.props.width)}, ${num(node.props.height)}, ${hexLiteral(node.props.fill)})`;
+    }
     case 'ellipse':
       return `${receiver}.add.ellipse(${num(x)}, ${num(y)}, ${num(node.props.width)}, ${num(node.props.height)}, ${hexLiteral(node.props.fill)})`;
     case 'sprite': {

@@ -2722,6 +2722,11 @@ export const useEditorStore = create<EditorState>((set, get) => {
         // the rules below are a deletion — a rule that lost its gate would fire
         // always, and a caption that lost its number is only a caption.
         const stripped = mapProjectNodes(project, (node) => {
+          if (node.type === 'rectangle' && node.props.progress?.variableId === id) {
+            const props = { ...node.props };
+            delete props.progress;
+            return { ...node, props };
+          }
           if (node.type !== 'text' || node.props.label?.variableId !== id) return null;
           // `delete`, never `label: undefined`: the key would survive in memory
           // and vanish through `JSON.stringify`, which is two spellings of
