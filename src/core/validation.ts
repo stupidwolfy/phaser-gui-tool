@@ -106,10 +106,14 @@ export function validateProject(project: Project): ValidationIssue[] {
   project.scenes.forEach((scene, index) => {
     if (Array.isArray(scene.rules)) scene.rules.forEach((rule, at) => {
       const checks = Array.isArray(rule?.conditions) ? rule.conditions : [];
-      const actions = Array.isArray(rule?.do) ? rule.do.filter((a) => a?.kind === 'setVar') : [];
+      const actions = Array.isArray(rule?.do) ? rule.do.filter((a) => a?.kind === 'setVar' || a?.kind === 'addVar') : [];
       for (const row of [...checks, ...actions]) {
-        if (!row?.value || typeof row.value !== 'object') continue;
-        if (!compatibleSource(project, row.variableId, row.value)) {
+        if (!row || typeof row !== 'object') continue;
+        const adding = 'by' in row;
+        const source = adding ? row.by : row.value;
+        if (!source || typeof source !== 'object') continue;
+        if (!compatibleSource(project, row.variableId, source) ||
+            (adding && typeof findVariable(project, row.variableId)?.value !== 'number')) {
           add({
             code: 'reference.rule-source-invalid', severity: 'warning', sceneId: scene.id,
             message: 'A rule source is missing or incompatible. The game ignores this rule.',

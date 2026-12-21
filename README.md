@@ -170,6 +170,11 @@ on a desktop.
   before **Restart this scene** or **Go to a scene**. This restores starting numbers and
   text while keeping remembered values such as a best score. The editor never runs a rule, because a rule deletes things:
   choose **Play game** and the game does
+- Under **Rules → Add to a variable**, choose a numeric target and pick a **source**
+  when a second number exists. Use **Fixed value** for a constant or choose another
+  number to read its current value on each hit. For increasing damage, start Health
+  at 4 and Damage at −1. Add Damage to Health, then add a fixed −1 to Damage.
+  The first hit costs one point, the second costs two. Reset unsaved variables on retry.
 - **Build things while the game runs**: pick *Build a prefab* as a rule's action and say
   where. A ring on the canvas shows the spot — the editor never builds anything there, so what
   you are placing is the instruction, not the object — and the running game makes one every

@@ -4386,7 +4386,7 @@ function ruleActionLines(
       // `inc` rather than a read-modify-write, and it is Phaser's own: it
       // treats an unset key as 0, so it cannot disagree with `initVariables`
       // about what a variable that has never been written holds.
-      return key === undefined ? [] : [`this.registry.inc(${str(key)}, ${num(action.by)});`];
+      return key === undefined ? [] : [`this.registry.inc(${str(key)}, ${ruleValueExpression(action.by, ctx)});`];
     }
 
     case 'resetRun':

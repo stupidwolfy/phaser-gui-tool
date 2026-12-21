@@ -626,11 +626,12 @@ function retargetValue(project: Project, id: string, value: RuleValue): RuleValu
   return coerceVariableValue(value, variableKindOf(target));
 }
 
-function RuleValueField({ project, targetId, label, literalLabel, value, onChange }: {
+function RuleValueField({ project, targetId, label, literalLabel, value, fixedDefault, onChange }: {
   project: Project;
   targetId: string;
   label: string;
   literalLabel: string;
+  fixedDefault?: number;
   value: RuleValue;
   onChange: (value: RuleValue) => void;
 }) {
@@ -649,7 +650,7 @@ function RuleValueField({ project, targetId, label, literalLabel, value, onChang
             { value: '', label: 'Fixed value' },
             ...sources.map((v) => ({ value: v.id, label: v.name })),
           ]}
-          onChange={(variableId) => onChange(variableId ? { variableId } : target.value)}
+          onChange={(variableId) => onChange(variableId ? { variableId } : fixedDefault ?? target.value)}
         />
       )}
       {typeof value === 'string' && (
@@ -2037,22 +2038,35 @@ function ActionFields({
         );
       }
       return (
-        <div className="field-row">
-          <SelectField
-            label={`${label} variable`}
-            value={action.variableId}
-            options={counters.map((variable) => ({
-              value: variable.id,
-              label: variable.name,
-            }))}
-            onChange={(variableId) => onChange({ ...action, variableId })}
-          />
-          <NumberField
-            label={`${label} by`}
-            value={action.by}
-            onChange={(by) => onChange({ ...action, by })}
-          />
-        </div>
+        <>
+          <div className="field-row">
+            <SelectField
+              label={`${label} variable`}
+              value={action.variableId}
+              options={counters.map((variable) => ({
+                value: variable.id,
+                label: variable.name,
+              }))}
+              onChange={(variableId) => onChange({
+                ...action, variableId,
+                by: typeof action.by === 'object' && action.by.variableId === variableId ? 1 : action.by,
+              })}
+            />
+          </div>
+          <div className="field-row">
+            <RuleValueField
+              project={project}
+              targetId={action.variableId}
+              label={label}
+              literalLabel={`${label} by`}
+              value={action.by}
+              fixedDefault={1}
+              onChange={(by) => {
+                if (typeof by !== 'string') onChange({ ...action, by });
+              }}
+            />
+          </div>
+        </>
       );
     }
 

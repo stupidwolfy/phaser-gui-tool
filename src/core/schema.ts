@@ -3763,10 +3763,11 @@ export function linkedVariableIds(project: Project): Set<string> {
   for (const scene of project.scenes) {
     for (const rule of rulesOf(project, scene)) {
       for (const row of [...rule.conditions, ...rule.do]) {
-        if ('kind' in row && row.kind !== 'setVar') continue;
-        if (typeof row.value !== 'object') continue;
+        if ('kind' in row && row.kind !== 'setVar' && row.kind !== 'addVar') continue;
+        const source = 'kind' in row && row.kind === 'addVar' ? row.by : row.value;
+        if (typeof source !== 'object') continue;
         ids.add(row.variableId);
-        ids.add(row.value.variableId);
+        ids.add(source.variableId);
       }
     }
   }
@@ -4080,7 +4081,7 @@ export type RuleAction =
   | { kind: 'cameraZoom'; zoom: number; duration: number; ease: TweenEase }
   /** The value is in the variable's own kind; `addVar` below stays arithmetic. */
   | { kind: 'setVar'; variableId: string; value: RuleValue }
-  | { kind: 'addVar'; variableId: string; by: number }
+  | { kind: 'addVar'; variableId: string; by: number | { variableId: string } }
   /**
    * Put every remembered variable back to the value it starts at: a "reset
    * progress" button.
@@ -4854,6 +4855,11 @@ function ruleActionsOf(
           // condition in the project testing a value that was supposed to have
           // moved.
           if (text) return [];
+          if (typeof row.by === 'object' && row.by !== null) {
+            if (!compatibleSource(project, variableId, row.by)) return [];
+            actions.push({ kind: 'addVar', variableId, by: { variableId: row.by.variableId } });
+            break;
+          }
           if (typeof row.by !== 'number' || !Number.isFinite(row.by)) break;
           actions.push({ kind: 'addVar', variableId, by: row.by });
           break;
@@ -5047,6 +5053,7 @@ export function ruleUsesVariable(rule: SceneRule, variableId: string): boolean {
   const reads = (value: RuleValue) => typeof value === 'object' && value?.variableId === variableId;
   if (rule.conditions.some((condition) => condition.variableId === variableId || reads(condition.value))) return true;
   if (rule.do.some((action) => action.kind === 'setVar' && reads(action.value))) return true;
+  if (rule.do.some((action) => action.kind === 'addVar' && reads(action.by))) return true;
   return rule.do.some(
     (action) => 'variableId' in action && action.variableId === variableId,
   );
