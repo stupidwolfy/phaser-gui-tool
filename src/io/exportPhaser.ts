@@ -11,6 +11,7 @@ import {
   cameraOf,
   collidersOf,
   controlsOf,
+  enemyOf,
   drivenIn,
   findAnimation,
   findAsset,
@@ -3944,7 +3945,8 @@ function buildUpdateBody(
     // Both guarded together, and with an `if` rather than an early `return`:
     // a second driven object below must still be updated when the first one is
     // somehow missing.
-    lines.push(`if (${guard}) {`);
+    // A contact rule can destroy the player before the next update.
+    lines.push(`if (${guard} && ${object}.active) {`);
     if (ctx.engine === 'matter') {
       // Matter measures velocity in pixels per *step* rather than per second,
       // so the document's speed is divided by the 60 steps `Body.setVelocity`
@@ -4575,11 +4577,85 @@ function buildRuleLines(
   return lines;
 }
 
+/** A scene-local driver shared by all guards, with independent route state per call. */
+function buildEnemyLines(
+  scene: SceneDoc,
+  bindings: Map<string, string[]>,
+  used: Set<string>,
+  bodyFn: string,
+  language: SceneLanguage,
+): string[] {
+  const calls: string[] = [];
+  let driver = '';
+  for (const node of scene.children) {
+    if (!node.enemy) continue;
+    const enemy = enemyOf(node, scene);
+    const actor = bindings.get(node.id)?.[0];
+    if (!enemy || !actor) continue;
+    const target = enemy.targetId && bindings.get(enemy.targetId)?.[0];
+    if (!driver) driver = toIdentifier('patrol enemy', used);
+    const points = [node.transform.x, node.transform.y, enemy.endX, enemy.endY];
+    const args = [...points, enemy.patrolSpeed, enemy.radius, enemy.chaseSpeed].map(num);
+    calls.push(
+      `${driver}(${bodyFn}(${actor}), ${target ? `${bodyFn}(${target})` : 'null'}, ${args.join(', ')});`,
+    );
+  }
+  if (!driver) return [];
+
+  const params = language === 'ts'
+    ? 'body: Phaser.Physics.Arcade.Body, target: Phaser.Physics.Arcade.Body | null, ' +
+      'x: number, y: number, endX: number, endY: number, speed: number, radius: number, chaseSpeed: number'
+    : 'body, target, x, y, endX, endY, speed, radius, chaseSpeed';
+  return [
+    '',
+    '// Follow the route with Arcade velocity so solid collisions still apply.',
+    `const ${driver} = (${params}) => {`,
+    '  const world = this.physics.world;',
+    '  const start = new Phaser.Math.Vector2(x, y);',
+    '  const end = new Phaser.Math.Vector2(endX, endY);',
+    '  const resume = new Phaser.Math.Vector2();',
+    '  let waypoint = end;',
+    '  let offRoute = false;',
+    '  body.setAllowGravity(false);',
+    '  const steer = () => {',
+    '    if (!body.enable || !body.gameObject?.active) return;',
+    '    const here = body.center;',
+    '    let aim = waypoint;',
+    '    let pace = speed;',
+    '    if (target?.enable && target.gameObject?.active && here.distance(target.center) <= radius) {',
+    '      if (!offRoute) resume.copy(here);',
+    '      offRoute = true;',
+    '      aim = target.center;',
+    '      pace = chaseSpeed;',
+    '    } else {',
+    '      if (offRoute && here.distance(resume) <= 0.5) offRoute = false;',
+    '      if (!offRoute && here.distance(waypoint) <= 0.5) waypoint = waypoint === end ? start : end;',
+    '      aim = offRoute ? resume : waypoint;',
+    '    }',
+    '    const distance = here.distance(aim);',
+    '    const scale = distance > 0.5 ? Math.min(pace / distance, world.fps) : 0;',
+    '    body.setVelocity((aim.x - here.x) * scale, (aim.y - here.y) * scale);',
+    '  };',
+    '  const dispose = () => {',
+    "    world.off('worldstep', steer);",
+    "    this.events.off('shutdown', dispose);",
+    "    body.gameObject?.off('destroy', dispose);",
+    '  };',
+    "  world.on('worldstep', steer);",
+    "  this.events.once('shutdown', dispose);",
+    "  body.gameObject?.once('destroy', dispose);",
+    '  steer();',
+    '};',
+    ...calls,
+  ];
+}
+
 function buildCreateBody(
   project: Project,
   scene: SceneDoc,
   outer: EmitContext,
   plays: ReadonlySet<string>,
+  language: SceneLanguage,
 ): CreateBody {
   // The one place the engine can be answered, because it belongs to a scene and
   // the context handed in is file-wide. Every emit below reads it from here, so
@@ -4878,6 +4954,8 @@ function buildCreateBody(
       );
     }
   }
+
+  lines.push(...buildEnemyLines(scene, bindings, used, ctx.bodyFn, language));
 
   // One flag per rule per scene run, shared by all layers of a tilemap.
   // Phaser's scene clock pauses with gameplay and discards timers on restart.
@@ -5388,7 +5466,7 @@ function buildSceneClass(
     ? `  preload()${returnType} {\n${preloadBody}\n  }\n\n`
     : '';
 
-  const created = buildCreateBody(project, entry.scene, ctx, usage.animations);
+  const created = buildCreateBody(project, entry.scene, ctx, usage.animations, language);
   // Gated on the emitted body, exactly as `preload()` is above and for its
   // reason: a project with nothing the player drives gets no `update()` at all,
   // which is the rule the asset table, the tilemap helper and the prefab

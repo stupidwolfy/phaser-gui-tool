@@ -363,6 +363,7 @@ export function cloneWithNewIds(node: GameObjectNode): GameObjectNode {
     // outer spread would leave the copy and the original sharing one, and
     // editing the duplicate's bounce would edit the original's too.
     ...(node.physics ? { physics: { ...node.physics } } : {}),
+    ...(node.enemy ? { enemy: { ...node.enemy } } : {}),
     ...(node.controls ? { controls: { ...node.controls } } : {}),
     // And a third, one level deeper than either: a tween's `to` is an object
     // inside an object, so copying only the tween would leave the duplicate and

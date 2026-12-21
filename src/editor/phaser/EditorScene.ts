@@ -14,6 +14,7 @@ import {
   cameraViewOf,
   containsNode,
   drivenIn,
+  enemyOf,
   findAnimation,
   findAsset,
   findNode,
@@ -3190,6 +3191,19 @@ export class EditorScene extends Phaser.Scene {
       const offset = this.drawOffsets.get(node.id) ?? ZERO_OFFSET;
       const cx = node.transform.x + offset.x;
       const cy = node.transform.y + offset.y;
+
+      if (node.enemy && useEditorStore.getState().selectedIds.includes(node.id)) {
+        const enemy = enemyOf(node, scene);
+        if (enemy) {
+          const x = enemy.endX + offset.x;
+          const y = enemy.endY + offset.y;
+          this.bodyGraphics.lineStyle(width, 0xff9770, 0.9);
+          this.bodyGraphics.lineBetween(cx, cy, x, y);
+          this.bodyGraphics.strokeCircle(x, y, 4 * width);
+          if (enemy.targetId) this.bodyGraphics.strokeCircle(cx, cy, enemy.radius);
+          styled = false;
+        }
+      }
 
       if (!styled) {
         this.bodyGraphics.lineStyle(width, BODY_COLOR, 1);
