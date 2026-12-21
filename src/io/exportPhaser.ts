@@ -4422,6 +4422,7 @@ function ruleActionLines(
  */
 function ruleBodyLines(
   rule: SceneRule,
+  cooldown: string | undefined,
   scene: SceneDoc,
   ctx: EmitContext,
   bindings: Map<string, string[]>,
@@ -4432,7 +4433,6 @@ function ruleBodyLines(
     ruleActionLines(action, scene, ctx, bindings, soundHandles, animations),
   );
   if (body.length === 0) return [];
-  if (rule.conditions.length === 0) return body;
 
   const tests = rule.conditions.map((condition) => {
     const key = ctx.variables.get(condition.variableId)?.key ?? '';
@@ -4444,6 +4444,15 @@ function ruleBodyLines(
       ruleValueExpression(condition.value, ctx)
     );
   });
+  if (cooldown && rule.when.kind === 'collide' && rule.when.cooldownMs) {
+    // Arm only on a successful check. Keep sibling rules on the pair independent.
+    tests.unshift(`!${cooldown}`);
+    body.unshift(
+      `${cooldown} = true;`,
+      `this.time.delayedCall(${num(rule.when.cooldownMs)}, () => { ${cooldown} = false; });`,
+    );
+  }
+  if (tests.length === 0) return body;
   return [`if (${tests.join(' && ')}) {`, ...body.map((line) => `  ${line}`), '}'];
 }
 
@@ -4466,20 +4475,21 @@ function ruleBodyLines(
  * are, through `matterHit`, because there is no row there to change.
  */
 function buildRuleLines(
-  project: Project,
+  rules: SceneRule[],
+  cooldowns: Map<string, string>,
   scene: SceneDoc,
   ctx: EmitContext,
   bindings: Map<string, string[]>,
   soundHandles: Map<string, string>,
 ): string[] {
   const lines: string[] = [];
-  for (const rule of rulesOf(project, scene)) {
+  for (const rule of rules) {
     const when = rule.when;
     // The Arcade collide case is written by the collider loop; a Matter one is
     // written here because Matter has no row to hang it on.
     if (when.kind === 'collide' && ctx.engine !== 'matter') continue;
 
-    const body = ruleBodyLines(rule, scene, ctx, bindings, soundHandles, ctx.animations);
+    const body = ruleBodyLines(rule, cooldowns.get(rule.id), scene, ctx, bindings, soundHandles, ctx.animations);
     // A rule whose every action named something that did not reach the output
     // emits a comment rather than an empty listener — `missingReason`'s
     // treatment, and the camera follow's.
@@ -4869,12 +4879,16 @@ function buildCreateBody(
     }
   }
 
-  // The second thing emitted after the objects, and for the first one's reason:
-  // a collider names two bindings the object list has just made. This is the
-  // line iteration 16 told the user to write by hand — `mass` and `immovable`
-  // were emitted *for* it — and it is here now because which pairs interact is
-  // a standing fact about the world. What should happen when they touch is
-  // still the user's, on the handle `add.overlap` returns.
+  // One flag per rule per scene run, shared by all layers of a tilemap.
+  // Phaser's scene clock pauses with gameplay and discards timers on restart.
+  const cooldowns = new Map<string, string>();
+  for (const rule of rules) {
+    if (rule.when.kind !== 'collide' || !rule.when.cooldownMs) continue;
+    const flag = toIdentifier('contactCooldown', used);
+    cooldowns.set(rule.id, flag);
+    lines.push(`let ${flag} = false;`);
+  }
+
   const colliders = collidersOf(scene);
   if (colliders.length > 0) {
     if (lines.at(-1) !== '') lines.push('');
@@ -4917,7 +4931,7 @@ function buildCreateBody(
           (when.aId === collider.aId && when.bId === collider.bId) ||
           (when.aId === collider.bId && when.bId === collider.aId);
         if (!names) return [];
-        const body = ruleBodyLines(rule, scene, ctx, bindings, soundHandles, animations);
+        const body = ruleBodyLines(rule, cooldowns.get(rule.id), scene, ctx, bindings, soundHandles, animations);
         return body.length === 0 ? [] : [`// ${commentText(rule.name)}`, ...body];
       });
       for (const left of a) {
@@ -4976,7 +4990,7 @@ function buildCreateBody(
   // four, because it is the one that reads the other three's work — a rule
   // destroys the objects the list built, plays the sounds the prologue bound
   // and starts the tweens `emitNode` left paused.
-  const ruleLines = buildRuleLines(project, scene, ctx, bindings, soundHandles);
+  const ruleLines = buildRuleLines(rules, cooldowns, scene, ctx, bindings, soundHandles);
   if (ruleLines.length > 0) {
     if (lines.at(-1) !== '') lines.push('');
     lines.push(...ruleLines);

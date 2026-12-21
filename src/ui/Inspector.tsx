@@ -1512,20 +1512,32 @@ function TriggerFields({
   if (when.kind === 'collide') {
     const options = nodeOptions(scene, (node) => canHavePhysics(node.type) || node.type === 'tilemap');
     return (
-      <div className="field-row">
-        <SelectField
-          label={`Rule ${index} hits`}
-          value={when.aId}
-          options={options}
-          onChange={(aId) => onChange({ ...when, aId })}
+      <>
+        <div className="field-row">
+          <SelectField
+            label={`Rule ${index} hits`}
+            value={when.aId}
+            options={options}
+            onChange={(aId) => onChange({ ...when, aId })}
+          />
+          <SelectField
+            label={`Rule ${index} and`}
+            value={when.bId}
+            options={options}
+            onChange={(bId) => onChange({ ...when, bId })}
+          />
+        </div>
+        <NumberField
+          label={`Rule ${index} cooldown (ms)`}
+          value={when.cooldownMs ?? 0}
+          min={0}
+          onChange={(cooldownMs) => onChange({ ...when, cooldownMs })}
         />
-        <SelectField
-          label={`Rule ${index} and`}
-          value={when.bId}
-          options={options}
-          onChange={(bId) => onChange({ ...when, bId })}
-        />
-      </div>
+        <p className="hint">
+          After this rule fires, ignore further hits for this many milliseconds.
+          Use 0 for every contact event. Other rules still run.
+        </p>
+      </>
     );
   }
 

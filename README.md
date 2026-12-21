@@ -418,9 +418,13 @@ None of it runs in the editor. Nothing moves, nothing collides and no key does a
 while you are placing objects: the document is what you are editing. Choose **Play game** to
 play it — that runs the game rather than the canvas, so your scene is untouched by it.
 
-What is still deliberately yours is what *happens* — a coin that disappears, a scene that
-starts the next one. The export hands you the overlap and the handles; the line inside it is
-game logic and stays where you write it.
+For damage over time, choose **Rules → two objects touch**, set the pair to **Overlap**
+under **Collisions**, and add −1 to Health. Set **cooldown (ms)** to 1000 for one
+immediate hit and at most one hit per second of game time after that. Arcade reports
+continuous overlap each physics step. Matter reports contact starts, so another hit
+requires a new contact. A failed check never starts the cooldown. Each rule has its
+own timer, which pauses with the game and resets on scene restart. Leave it at 0
+to handle every event.
 
 ### Saving
 
