@@ -52,13 +52,15 @@ test('editing or removing the variable updates the canvas and saved rectangle', 
   expect(saved.scenes[0].children[0].props).not.toHaveProperty('progress');
 });
 
-test('tap to drain health and restart in Play and offline HTML', async ({
+test('tap for increasing damage and restart in Play and offline HTML', async ({
   editor, page, context, isMobile,
 }, info) => {
   test.slow();
   await editor.clearScene();
   await editor.addVariable();
-  await editor.setVariable(1, 'Health', 3);
+  await editor.setVariable(1, 'Health', 5);
+  await editor.addVariable();
+  await editor.setVariable(2, 'Damage', 0);
   await editor.addObject('Rectangle');
   await editor.setField('Name', 'Health bar');
   await editor.setField('X', 480);
@@ -66,7 +68,7 @@ test('tap to drain health and restart in Play and offline HTML', async ({
   await editor.setField('Width', 400);
   await editor.setChoice('Progress variable', 'Health');
   await editor.setField('Bar minimum', 1);
-  await editor.setField('Bar maximum', 3);
+  await editor.setField('Bar maximum', 5);
   await editor.deselect();
   await editor.addObject('Ellipse');
   await editor.setField('Name', 'Retry');
@@ -82,7 +84,13 @@ test('tap to drain health and restart in Play and offline HTML', async ({
   await add(1, 'an object is tapped');
   await editor.setChoice('Rule 1 tap on', 'Health bar');
   await editor.setChoice('Rule 1 do 1', 'Add to a variable');
+  // Decrement Damage before applying it. The same tap must use its new value.
+  await editor.setChoice('Rule 1 do 1 variable', 'Damage');
   await editor.setField('Rule 1 do 1 by', -1);
+  await editor.panel('inspect').getByTitle('Add an action to rule 1').click();
+  await editor.setChoice('Rule 1 do 2', 'Add to a variable');
+  await editor.setChoice('Rule 1 do 2 variable', 'Health');
+  await editor.setChoice('Rule 1 do 2 source', 'Damage');
   await add(2, 'an object is tapped');
   await editor.setChoice('Rule 2 tap on', 'Retry');
   await editor.setChoice('Rule 2 do 1', 'Reset unsaved variables');
@@ -95,6 +103,8 @@ test('tap to drain health and restart in Play and offline HTML', async ({
   await editor.openFile(path);
   const ts = (await editor.exportCode('ts')).contents;
   expect(ts).toContain('changedata-health');
+  expect(ts).toContain('this.registry.inc("damage", -1);');
+  expect(ts).toContain('this.registry.inc("health", this.registry.get("damage"));');
   await writeFile(info.outputPath('scene.ts'), ts);
 
   async function round(p: Page, surface: Locator) {
@@ -106,14 +116,16 @@ test('tap to drain health and restart in Play and offline HTML', async ({
     await expect.poll(async () => (await read()).count).toBeGreaterThan(100);
     const full = await read();
     await tap(full);
-    await expect.poll(async () => Math.round(10 * (await read()).count / full.count)).toBe(5);
+    await expect.poll(async () => Math.round(4 * (await read()).count / full.count)).toBe(3);
     expect((await read()).x).toBeLessThan(full.x);
+    await tap(full);
+    await expect.poll(async () => Math.round(4 * (await read()).count / full.count)).toBe(1);
     await tap(full);
     await expect.poll(async () => (await read()).count).toBe(0);
     await tap(await read('#ffb84f'));
     await expect.poll(async () => (await read()).count).toBe(full.count);
     await tap(full);
-    await expect.poll(async () => Math.round(10 * (await read()).count / full.count)).toBe(5);
+    await expect.poll(async () => Math.round(4 * (await read()).count / full.count)).toBe(3);
   }
 
   await editor.play();

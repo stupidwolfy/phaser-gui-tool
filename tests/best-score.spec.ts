@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { Locator, Page } from '@playwright/test';
 import { newProject } from '../src/core/defaults';
-import { rulesOf, ruleUsesVariable, type SceneRule } from '../src/core/schema';
+import { linkedVariableIds, rulesOf, ruleUsesVariable, type SceneRule } from '../src/core/schema';
 import { validateProject } from '../src/core/validation';
 import { generateScene } from '../src/io/exportPhaser';
 import { expect, test } from './helpers/fixtures';
@@ -30,6 +30,31 @@ test('missing or incompatible sources never turn a guarded write into an uncondi
   rule.do.push({ kind: 'restartScene' });
   expect(rulesOf(project, scene)).toEqual([]);
   expect(ruleUsesVariable(rule, 'b')).toBe(true);
+});
+
+test('addition sources follow IDs and invalid sources disable the entire rule', () => {
+  const project = newProject();
+  project.variables = [{ id: 'a', name: 'Score', value: 0 }, { id: 'b', name: 'Bonus', value: 2 }];
+  const scene = project.scenes[0];
+  const rule: SceneRule = {
+    id: 'score', name: 'Score', when: { kind: 'sceneStart' }, conditions: [],
+    do: [{ kind: 'addVar', variableId: 'a', by: { variableId: 'b' } }, { kind: 'restartScene' }],
+  };
+  scene.rules = [rule];
+  expect(ruleUsesVariable(rule, 'b')).toBe(true);
+  expect(linkedVariableIds(project)).toEqual(new Set(['a', 'b']));
+  project.variables[1].name = 'Prize';
+  expect(generateScene(project, 'js')).toContain('this.registry.inc("score", this.registry.get("prize"));');
+  const checkInvalid = () => {
+    expect(rulesOf(project, scene)).toEqual([]);
+    expect(validateProject(project).some(i => i.code === 'reference.rule-source-invalid')).toBe(true);
+  };
+  project.variables[1].value = '2';
+  checkInvalid();
+  project.variables.pop();
+  checkInvalid();
+  rule.do[0] = { kind: 'addVar', variableId: 'a', by: { variableId: 'a' } };
+  checkInvalid();
 });
 
 const target = '#4f8cff';
