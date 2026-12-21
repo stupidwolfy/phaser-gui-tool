@@ -1,3 +1,4 @@
+import { IssueSummary } from './IssueSummary';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { activeScene, useEditorStore } from '../core/store';
 import { generateRunnableHtml } from '../io/exportPhaser';
@@ -142,6 +143,7 @@ function PlayFrame() {
         <span className="play__title" id="play-title">
           Play game running · {sceneName}
         </span>
+        <IssueSummary inPlayBar />
         <button
           className="btn"
           onClick={() => setRun((current) => current + 1)}
