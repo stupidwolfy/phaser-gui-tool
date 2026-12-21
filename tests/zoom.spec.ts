@@ -91,15 +91,33 @@ test('the limits are reachable without a precision gesture, and disable their bu
   await setup(editor);
 
   const out = zoomButton(page, 'Zoom out');
-  for (let guard = 0; guard < 20 && (await out.isEnabled()); guard += 1) await out.click();
+  const into = zoomButton(page, 'Zoom in');
+
+  // Fit depends on the viewport. Start at a known stop and wait for each
+  // camera change to reach the toolbar on Phaser's next update frame.
+  await zoomButton(page, 'Reset zoom to 100%').click();
+  await expect(percent(page)).toHaveText('100%');
+  for (const stop of [75, 67, 50, 33, 25]) {
+    await out.click();
+    await expect(percent(page)).toHaveText(`${stop}%`);
+  }
+  await out.click();
   await expect(percent(page)).toHaveText('10%');
   await expect(out).toBeDisabled();
+  await expect(into).toBeEnabled();
 
-  const into = zoomButton(page, 'Zoom in');
-  for (let guard = 0; guard < 20 && (await into.isEnabled()); guard += 1) await into.click();
+  for (const stop of [25, 33, 50, 67, 75, 100, 125, 150, 200, 300]) {
+    await into.click();
+    await expect(percent(page)).toHaveText(`${stop}%`);
+  }
+  await into.click();
   await expect(percent(page)).toHaveText('400%');
   await expect(into).toBeDisabled();
   await expect(out).toBeEnabled();
+
+  await out.click();
+  await expect(percent(page)).toHaveText('300%');
+  await expect(into).toBeEnabled();
 });
 
 test('the keys zoom, and are the field’s own while typing', async ({ editor, page }) => {
