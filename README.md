@@ -402,6 +402,21 @@ so "the player stands on the ground" is one row — and a multi-layer map contri
 collider per layer, so walls painted above the floor still stop things. It exports as a
 real `this.physics.add.collider(...)` or `overlap(...)`, written after the objects it names.
 
+**Top-down enemies.** Give a top-level object a dynamic Arcade body. In the inspector,
+enable **Enemy patrol** and set **Patrol end X** and **Patrol end Y** in world pixels.
+The enemy walks from its placed position to that point and back. Select it to see
+the route. Choose a second dynamic body under **Chase target** to pursue it inside
+the orange **Detection radius**. Speeds are in pixels per second. When the target
+escapes or disappears, the enemy returns to where it left the route and continues
+in its previous direction. Leave **Patrol only** selected for a moving hazard.
+
+For a simple lose condition, add an **Overlap** between player and guard and a
+**two objects touch** rule that removes the player. Use a tappable Retry label
+with **Restart this scene** to reset the patrol. Enemy movement controls velocity
+and ignores gravity. Turn off player controls and remove position tween tracks on
+the guard first. Use clear routes inside the world bounds. Solid walls can block
+movement, and enemies have no pathfinding or line-of-sight checks.
+
 **Controls.** Any object with a dynamic body can be given **Player controls** — Platformer
 (walk and jump) or Top-down (walk any way), on the arrow keys or WASD, with a walk speed and
 a jump speed. Green arrows on the body outline say which object the keys drive. It exports as an

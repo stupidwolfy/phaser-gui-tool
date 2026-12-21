@@ -1494,6 +1494,8 @@ export type GameObjectNode = {
      * through `controlsOf`, never directly.
      */
     controls?: NodeControls;
+    /** Optional top-down controller. The placed position is the patrol start. */
+    enemy?: EnemyBehavior;
     /**
      * A tween driving this object's own numbers, or absent for everything that
      * does not move by itself.
@@ -2030,6 +2032,47 @@ export function controlsOf(
     // above is untouched, which is the whole payoff of not making the buttons
     // a third value of it.
     touch: raw.touch === true,
+  };
+}
+
+export interface EnemyBehavior {
+  endX: number;
+  endY: number;
+  patrolSpeed: number;
+  targetId: string | null;
+  radius: number;
+  chaseSpeed: number;
+}
+
+export function defaultEnemy(node: GameObjectNode, scene: SceneDoc): EnemyBehavior {
+  const { x, y } = node.transform;
+  const distance = Math.min(160, scene.width / 4);
+  return {
+    endX: Math.round(x + (x < scene.width / 2 ? distance : -distance)), endY: y,
+    patrolSpeed: 80, targetId: null, radius: 200, chaseSpeed: 150,
+  };
+}
+
+export function canPatrol(node: GameObjectNode, scene: SceneDoc): boolean {
+  if (scenePhysicsOf(scene).engine !== 'arcade' || !scene.children.includes(node)) return false;
+  const to = tweenOf(node)?.to;
+  return physicsOf(node, true)?.kind === 'dynamic' && !controlsOf(node, true) &&
+    to?.x === undefined && to?.y === undefined;
+}
+
+/** Invalid targets fall back to patrol. Existing player input always wins. */
+export function enemyOf(node: GameObjectNode, scene: SceneDoc): EnemyBehavior | null {
+  const raw = node.enemy;
+  if (!raw || typeof raw !== 'object' || !canPatrol(node, scene)) return null;
+  const base = defaultEnemy(node, scene);
+  const target = scene.children.find(child => child.id === raw.targetId && child.id !== node.id);
+  return {
+    endX: finiteOr(raw.endX, base.endX),
+    endY: finiteOr(raw.endY, base.endY),
+    patrolSpeed: Math.max(1, finiteOr(raw.patrolSpeed, base.patrolSpeed)),
+    chaseSpeed: Math.max(1, finiteOr(raw.chaseSpeed, base.chaseSpeed)),
+    radius: Math.max(1, finiteOr(raw.radius, base.radius)),
+    targetId: target && physicsOf(target, true)?.kind === 'dynamic' ? target.id : null,
   };
 }
 

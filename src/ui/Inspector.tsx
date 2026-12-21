@@ -41,6 +41,8 @@ import {
   collidersOf,
   containsInstance,
   containsNode,
+  canPatrol,
+  enemyOf,
   controlsOf,
   defaultEffect,
   blendModeOf,
@@ -4566,6 +4568,9 @@ function PhysicsSection({ node }: { node: GameObjectNode }) {
               for a key to change, so this does not exist for that kind of body
               rather than being switched off for it. */}
           {body.kind === 'dynamic' && <ControlsSection node={node} />}
+          {body.kind === 'dynamic' && engine === 'arcade' && !controlsOf(node, true) && (
+            <EnemySection scene={scene} node={node} />
+          )}
         </>
       )}
     </>
@@ -4733,6 +4738,53 @@ function NodeCollisionsSection({ node }: { node: GameObjectNode }) {
   );
 }
 
+function EnemySection({ node, scene }: { node: GameObjectNode; scene: SceneDoc }) {
+  const update = useEditorStore(s => s.setNodeEnemy);
+  const enemy = enemyOf(node, scene);
+  const targets = nodeOptions(scene, child =>
+    child.id !== node.id && physicsOf(child, true)?.kind === 'dynamic',
+  );
+  return (
+    <Section title="Enemy" summary={{
+      text: enemy ? (enemy.targetId ? 'Patrol and chase' : 'Patrol') : 'Off',
+      state: enemy ? 'configured' : 'default',
+    }}>
+      {!canPatrol(node, scene) ? (
+        <p className="hint">Remove the X and Y tween tracks to use enemy movement.</p>
+      ) : (
+        <CheckboxField label="Enemy patrol" value={!!enemy}
+          onChange={on => update(node.id, on ? {} : null)} />
+      )}
+      {enemy && <>
+        <p className="hint">
+          Patrol from ({node.transform.x}, {node.transform.y}) to this point and back.
+          Enemy movement sets velocity and ignores gravity during Play.
+        </p>
+        <div className="field-row">
+          <NumberField label="Patrol end X" value={enemy.endX}
+            onChange={endX => update(node.id, { endX })} />
+          <NumberField label="Patrol end Y" value={enemy.endY}
+            onChange={endY => update(node.id, { endY })} />
+        </div>
+        <NumberField label="Patrol speed" value={enemy.patrolSpeed} min={1}
+          onChange={patrolSpeed => update(node.id, { patrolSpeed })} />
+        <SelectField label="Chase target" value={enemy.targetId ?? ''}
+          options={[{ value: '', label: 'Patrol only' }, ...targets]}
+          onChange={id => update(node.id, { targetId: id || null })} />
+        {node.enemy?.targetId && !enemy.targetId && <p className="hint">Target unavailable. Patrolling only.</p>}
+        {!targets.length && <p className="hint">Add another dynamic body to enable chasing.</p>}
+        {enemy.targetId && <>
+          <NumberField label="Detection radius" value={enemy.radius} min={1}
+            onChange={radius => update(node.id, { radius })} />
+          <NumberField label="Chase speed" value={enemy.chaseSpeed} min={1}
+            onChange={chaseSpeed => update(node.id, { chaseSpeed })} />
+          <p className="hint">When the target leaves the circle, return to the route. Use clear paths. Enemies cannot steer around walls.</p>
+        </>}
+      </>}
+    </Section>
+  );
+}
+
 /**
  * What the player drives this object with.
  *
@@ -4752,6 +4804,8 @@ function ControlsSection({ node }: { node: GameObjectNode }) {
   // Derived outside the selector: `controlsOf` builds a fresh object every
   // call, the `tileMapOf` trap.
   const controls = controlsOf(node, true);
+  const scene = useActiveScene();
+  if (enemyOf(node, scene)) return null;
 
   return (
     <Section title="Controls" summary={summary.controlsSummary(controls)}>

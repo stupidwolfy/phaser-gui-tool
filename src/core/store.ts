@@ -30,6 +30,9 @@ import {
   composeTransform,
   containsInstance,
   containsNode,
+  canPatrol,
+  defaultEnemy,
+  enemyOf,
   controlsOf,
   defaultControls,
   defaultEffect,
@@ -84,6 +87,7 @@ import {
   type TweenProperty,
   type TileLayer,
   type TilemapLayerDoc,
+  type EnemyBehavior,
   type NodeControls,
   type NodeType,
   type PhysicsBody,
@@ -741,6 +745,7 @@ export interface EditorState {
    * no second place to remember the guard.
    */
   setNodeControls: (id: string, patch: Partial<NodeControls> | null) => void;
+  setNodeEnemy: (id: string, patch: Partial<EnemyBehavior> | null) => void;
 
   // -- tweens ----------------------------------------------------------------
   /**
@@ -1643,6 +1648,15 @@ function openContainerId(state: EditorState): string | null {
   return findParent(children, node.id)?.id ?? null;
 }
 
+function removeActors(scene: SceneDoc, ids: string[]): SceneDoc {
+  const children = ids.reduce(removeNode, scene.children).map(node =>
+    node.enemy?.targetId && ids.includes(node.enemy.targetId)
+      ? { ...node, enemy: { ...node.enemy, targetId: null } }
+      : node,
+  );
+  return { ...scene, children };
+}
+
 /**
  * The project with `fn` applied to its active scene, by identity when the scene
  * came back unchanged.
@@ -2232,6 +2246,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
         // from, the reader would drop it, and the copy would draw at its bare
         // offset in the corner — a trail silently lost on a duplicate.
         copy.children = copy.children.map((child) => {
+          if (child.enemy?.targetId) {
+            const at = current.children.findIndex(node => node.id === child.enemy?.targetId);
+            return { ...child, enemy: { ...child.enemy, targetId: copy.children[at]?.id ?? null } };
+          }
           if (child.type !== 'particles' || child.props.followId === undefined) return child;
           const at = current.children.findIndex((node) => node.id === child.props.followId);
           if (at < 0) return child;
@@ -3079,12 +3097,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
     // row it sits on and not about what happens to be selected. `editProject`
     // takes the node out of the selection if it was in it.
     deleteNode: (id) =>
-      editScene((scene) => ({ ...scene, children: removeNode(scene.children, id) })),
+      editScene((scene) => removeActors(scene, [id])),
 
     deleteSelection: () => {
       const ids = selectionRoots(activeScene(get().project).children, get().selectedIds);
       if (ids.length === 0) return;
-      editScene((scene) => ({ ...scene, children: ids.reduce(removeNode, scene.children) }));
+      editScene((scene) => removeActors(scene, ids));
     },
 
     duplicateSelection: () => {
@@ -3306,6 +3324,16 @@ export const useEditorStore = create<EditorState>((set, get) => {
         const children = [...scene.children];
         children[index] = next;
         return { ...scene, children };
+      }),
+
+    setNodeEnemy: (id, patch) =>
+      editScene((scene) => {
+        const node = scene.children.find(child => child.id === id);
+        if (!node || (patch && !canPatrol(node, scene))) return scene;
+        const next = { ...node };
+        if (patch === null) delete next.enemy;
+        else next.enemy = { ...(enemyOf(node, scene) ?? defaultEnemy(node, scene)), ...patch };
+        return { ...scene, children: scene.children.map(child => child === node ? next : child) };
       }),
 
     setNodeControls: (id, patch) =>
