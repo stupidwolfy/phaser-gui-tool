@@ -3693,7 +3693,7 @@ export function canBeTapped(type: NodeType): boolean {
  */
 export type RuleTrigger =
   | { kind: 'sceneStart' }
-  | { kind: 'collide'; aId: string; bId: string }
+  | { kind: 'collide'; aId: string; bId: string; cooldownMs?: number }
   | { kind: 'tap'; nodeId: string }
   | { kind: 'keyDown'; key: string }
   | { kind: 'timer'; delay: number; loop: boolean }
@@ -4369,6 +4369,9 @@ function ruleTriggerOf(
       const bId = typeof when.bId === 'string' ? when.bId : '';
       if (!aId || !bId || aId === bId) return null;
       if (!byId.has(aId) || !byId.has(bId)) return null;
+      const cooldownMs = effectMs(when.cooldownMs, 0);
+      const contact: RuleTrigger = { kind: 'collide', aId, bId };
+      if (cooldownMs) contact.cooldownMs = cooldownMs;
       if (matter) {
         // Matter needs no collider row, and the reason is better than "the two
         // engines differ". `collidersOf` answers [] for Matter *because* Matter
@@ -4384,7 +4387,7 @@ function ruleTriggerOf(
         if (byId.get(aId)?.type === 'tilemap' || byId.get(bId)?.type === 'tilemap') {
           return null;
         }
-        return { kind: 'collide', aId, bId };
+        return contact;
       }
       // Arcade's handler *is* the third argument of the `add.collider` call the
       // row already emits, so a rule changes that line rather than adding one —
@@ -4396,7 +4399,7 @@ function ruleTriggerOf(
         (row) =>
           (row.aId === aId && row.bId === bId) || (row.aId === bId && row.bId === aId),
       );
-      return paired ? { kind: 'collide', aId, bId } : null;
+      return paired ? contact : null;
     }
 
     case 'tap': {
