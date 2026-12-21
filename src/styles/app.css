@@ -1488,6 +1488,7 @@ select {
  * relying on the toolbar it is covering to have done it.
  */
 .play__bar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1553,6 +1554,15 @@ select {
 .app--mobile.has-sheet ~ .issues {
   bottom: calc(var(--tabbar-h) + var(--sheet-h) + 8px);
   max-height: calc(100dvh - var(--toolbar-h) - var(--tabbar-h) - var(--sheet-h) - 16px);
+}
+.play__warnings > .btn {
+  min-width: var(--touch);
+  padding: 0 6px;
+}
+.play__warnings .issues {
+  position: absolute;
+  top: 100%;
+  bottom: auto;
 }
 .issues__header { display: flex; align-items: center; justify-content: space-between; }
 .issues ul { margin: .5rem 0 0; padding: 0; list-style: none; }
