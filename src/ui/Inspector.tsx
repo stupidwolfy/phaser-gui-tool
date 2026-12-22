@@ -1,5 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  actorEvents,
+  MAX_ACTOR_COPIES,
   countPrefabSpawns,
   countPrefabUses,
   useActiveScene,
@@ -3002,7 +3004,46 @@ function ArrangeRow({ node }: { node: GameObjectNode }) {
           Duplicate
         </button>
       </div>
+      {canPatrol(node, scene) && <ActorCopies key={node.id} node={node} scene={scene} />}
     </Section>
+  );
+}
+
+function ActorCopies({ node, scene }: { node: GameObjectNode; scene: SceneDoc }) {
+  const project = useEditorStore(s => s.project);
+  const place = useEditorStore(s => s.placeActorCopies);
+  const [count, setCount] = useState(1);
+  const [dx, setDx] = useState(100);
+  const [dy, setDy] = useState(0);
+  const { pairs, rules } = useMemo(
+    () => actorEvents(project, scene, node.id), [project, scene, node.id],
+  );
+  const validCount = Number.isInteger(count) && count >= 1 && count <= MAX_ACTOR_COPIES;
+  const x = node.transform.x + count * dx;
+  const y = node.transform.y + count * dy;
+  return (
+    <details>
+      <summary>Place actor copies</summary>
+      <p className="hint">
+        Each copy gets its own patrol if enabled, collision pairs ({pairs.length}) and
+        tap or contact rules ({rules.length}). Other objects and variables stay shared.
+        Scene timers and other triggers stay unchanged.
+      </p>
+      <NumberField label="Copies" value={count} min={1} max={MAX_ACTOR_COPIES}
+        onChange={setCount} undoable={false} />
+      <div className="field-row">
+        <NumberField label="Step X" value={dx} onChange={setDx} undoable={false} />
+        <NumberField label="Step Y" value={dy} onChange={setDy} undoable={false} />
+      </div>
+      <p className="hint">
+        {!validCount ? `Enter 1 to ${MAX_ACTOR_COPIES} whole copies.` :
+          !dx && !dy ? 'Set a nonzero step to separate copies.' :
+          `Last copy at (${x}, ${y}). ${x < 0 || x > scene.width || y < 0 || y > scene.height
+            ? 'Outside the scene.' : ''}`}
+      </p>
+      <button className="btn btn--add" disabled={!validCount || (!dx && !dy) || !Number.isFinite(x) || !Number.isFinite(y)}
+        onClick={() => place(node.id, count, dx, dy)}>Place copies</button>
+    </details>
   );
 }
 

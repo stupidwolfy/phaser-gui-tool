@@ -650,6 +650,7 @@ export interface EditorState {
   deleteSelection: () => void;
   /** Copies each selected object, its style and its subtree, one step above it. */
   duplicateSelection: () => void;
+  placeActorCopies: (id: string, count: number, dx: number, dy: number) => void;
   copySelection: () => void;
   pasteNode: () => void;
   /**
@@ -1893,6 +1894,20 @@ function remapActionRefs(
   return action;
 }
 
+/** Only events owned by this actor travel with it. A timer or scene start
+ * that happens to mention the actor must still run just once. */
+export function actorEvents(project: Project, scene: SceneDoc, id: string) {
+  const touches = (pair: { aId: string; bId: string }) => pair.aId === id || pair.bId === id;
+  return {
+    pairs: collidersOf(scene).filter(touches),
+    rules: rulesOf(project, scene).filter(({ when }) =>
+      when.kind === 'tap' ? when.nodeId === id : when.kind === 'collide' && touches(when),
+    ),
+  };
+}
+
+export const MAX_ACTOR_COPIES = 32;
+
 /** Whether a settings value is the one absence already means. */
 function isDefaultSetting(key: keyof ProjectSettings, value: unknown): boolean {
   switch (key) {
@@ -3103,6 +3118,60 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const ids = selectionRoots(activeScene(get().project).children, get().selectedIds);
       if (ids.length === 0) return;
       editScene((scene) => removeActors(scene, ids));
+    },
+
+    placeActorCopies: (id, count, dx, dy) => {
+      const { project } = get();
+      const scene = activeScene(project);
+      const source = scene.children.find(child => child.id === id);
+      if (!source || !canPatrol(source, scene)) return;
+      if (!Number.isInteger(count) || count < 1 || count > MAX_ACTOR_COPIES ||
+          !Number.isFinite(dx) || !Number.isFinite(dy) || (!dx && !dy)) return;
+
+      const { pairs, rules } = actorEvents(project, scene, id);
+      const patrol = enemyOf(source, scene);
+      const names = new Set(scene.children.map(child => child.name));
+      const children = [...scene.children];
+      const colliders = [...(scene.colliders ?? [])];
+      const events = [...(scene.rules ?? [])];
+      let last = source;
+      for (let i = 1; i <= count; i++) {
+        const copy = cloneWithNewIds(source);
+        const remap = (ref: string) => ref === id ? copy.id : ref;
+        let suffix = 2;
+        while (names.has(`${source.name} ${suffix}`)) suffix++;
+        copy.name = `${source.name} ${suffix}`;
+        names.add(copy.name);
+        copy.transform.x += dx * i;
+        copy.transform.y += dy * i;
+        if (patrol) {
+          copy.enemy = { ...patrol, endX: patrol.endX + dx * i, endY: patrol.endY + dy * i };
+        }
+        if (![copy.transform.x, copy.transform.y, copy.enemy?.endX ?? 0,
+              copy.enemy?.endY ?? 0].every(Number.isFinite)) return;
+
+        children.push(copy);
+        last = copy;
+        for (const pair of pairs) {
+          colliders.push({ ...pair, id: newId(), aId: remap(pair.aId), bId: remap(pair.bId) });
+        }
+        for (const rule of rules) {
+          events.push({
+            ...rule,
+            id: newId(),
+            name: `${copy.name} — ${rule.name}`,
+            when: remapTriggerNodes(rule.when, remap),
+            conditions: structuredClone(rule.conditions),
+            do: structuredClone(rule.do).map(action => remapActionRefs(action, remap, ref => ref)),
+          });
+        }
+      }
+      editScene(current => ({
+        ...current, children,
+        ...(pairs.length ? { colliders } : {}),
+        ...(rules.length ? { rules: events } : {}),
+      }));
+      get().select(last.id);
     },
 
     duplicateSelection: () => {
