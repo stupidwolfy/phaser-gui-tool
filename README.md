@@ -417,6 +417,22 @@ and ignores gravity. Turn off player controls and remove position tween tracks o
 the guard first. Use clear routes inside the world bounds. Solid walls can block
 movement, and enemies have no pathfinding or line-of-sight checks.
 
+**Place actor copies.** Make a moving collectible once. Give it a dynamic Arcade
+body, a patrol route and an overlap with the player. Add a **two objects touch**
+rule that adds to Score and removes the collectible. Select it and open **Arrange →
+Place actor copies**. For a row of five including the original, enter 4 copies,
+Step X 120 and Step Y 0. Each step is in world pixels from the preceding actor.
+One undo removes the entire batch.
+
+Each copy is a separate scene object. Its patrol endpoints move together, and it
+gets its own collision pairs, tap and contact rules, and cooldowns. Actions that
+refer to the original actor now refer to the copy, including position anchors.
+Other objects, fixed action coordinates and project variables stay shared.
+Scene-wide triggers such as timers run as before. Later edits affect only the
+actor you edit. This works for top-level dynamic Arcade actors without player
+controls or position tweens, up to 32 new actors per placement. Prefab factories
+and runtime spawning are unchanged.
+
 **Controls.** Any object with a dynamic body can be given **Player controls** — Platformer
 (walk and jump) or Top-down (walk any way), on the arrow keys or WASD, with a walk speed and
 a jump speed. Green arrows on the body outline say which object the keys drive. It exports as an
