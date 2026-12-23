@@ -650,6 +650,7 @@ export interface EditorState {
   deleteSelection: () => void;
   /** Copies each selected object, its style and its subtree, one step above it. */
   duplicateSelection: () => void;
+  copyActorToScene: (request: ActorTransfer) => void;
   placeActorCopies: (id: string, count: number, dx: number, dy: number) => void;
   copySelection: () => void;
   pasteNode: () => void;
@@ -1906,6 +1907,115 @@ export function actorEvents(project: Project, scene: SceneDoc, id: string) {
   };
 }
 
+export interface ActorTransfer {
+  id: string;
+  destination: string;
+  x: number;
+  y: number;
+  bindings: ReadonlyMap<string, string>;
+}
+
+/** One explicit choice per external object, even when it plays several roles. */
+export function actorDependencies(project: Project, scene: SceneDoc, actor: GameObjectNode) {
+  const { pairs, rules } = actorEvents(project, scene, actor.id);
+  const refs = new Map<string, Set<string>>();
+  const requireObject = (id: string, role: string) => {
+    if (id === actor.id) return;
+    const roles = refs.get(id) ?? new Set<string>();
+    roles.add(role);
+    refs.set(id, roles);
+  };
+  if (actor.enemy?.targetId) requireObject(actor.enemy.targetId, 'chase');
+  for (const pair of pairs) {
+    requireObject(pair.aId, pair.kind);
+    requireObject(pair.bId, pair.kind);
+  }
+  for (const rule of rules) {
+    for (const action of rule.do) {
+      if ('nodeId' in action && action.nodeId) requireObject(action.nodeId, 'action');
+      if (action.kind === 'setPosition' && action.atId) requireObject(action.atId, 'anchor');
+    }
+  }
+  // A deleted partner may leave an inactive row in an older document.
+  // Expose the omission so the author can decide whether to continue.
+  const inactivePairs = Array.isArray(scene.colliders)
+    ? scene.colliders.filter(pair => pair?.aId === actor.id || pair?.bId === actor.id).length - pairs.length
+    : 0;
+  return { refs, pairs, rules, inactivePairs };
+}
+
+/** Preview and commit use the same checks. Preview uses temporary local identities
+ * so changing a field never allocates project IDs or writes to the undo stack. */
+export function planActorTransfer(project: Project, request: ActorTransfer, commit = false) {
+  const { id, destination, x, y, bindings } = request;
+  const scene = activeScene(project);
+  const actor = scene.children.find(child => child.id === id);
+  const dest = project.scenes.find(other => other.id === destination && other !== scene);
+  if (!actor || !canPatrol(actor, scene)) return 'Select an eligible Arcade actor.';
+  if (!dest || scenePhysicsOf(dest).engine !== 'arcade') return 'Choose another Arcade scene.';
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return 'Enter a finite position.';
+  const { refs, pairs, rules } = actorDependencies(project, scene, actor);
+  const patrol = enemyOf(actor, scene);
+  if (actor.enemy?.targetId && !patrol?.targetId) return 'Fix the source chase target first.';
+  // The normal reader omits broken actions. Never silently transfer a partial
+  // rule, including when its scene-local sound has already disappeared.
+  const rawRules = Array.isArray(scene.rules) ? scene.rules : [];
+  const owned = rawRules.filter(rule => {
+    const when = rule?.when;
+    return (when?.kind === 'tap' && when.nodeId === id) ||
+      (when?.kind === 'collide' && (when.aId === id || when.bId === id));
+  });
+  if (owned.some(rule => Array.isArray(rule.do) &&
+      rule.do.some(action => action?.kind === 'playSound' || action?.kind === 'stopSound'))) {
+    return 'This actor uses a scene sound. Sound actions cannot be transferred.';
+  }
+  if (rules.length !== owned.length || rules.some((rule, i) =>
+    rule.id !== owned[i].id || rule.do.length !== owned[i].do.length)) {
+    return 'The source has an unavailable tap or contact rule. Resolve its references first.';
+  }
+  const targets = new Set<string>();
+  for (const [ref, roles] of refs) {
+    const target = dest.children.find(child => child.id === bindings.get(ref));
+    if (!target) return 'Choose a destination object for each reference.';
+    if (targets.has(target.id)) return 'Choose a different object for each source reference.';
+    targets.add(target.id);
+    if (roles.has('chase') && physicsOf(target, true)?.kind !== 'dynamic') {
+      return 'The chase target needs a dynamic body.';
+    }
+  }
+
+  const copy = commit ? cloneWithNewIds(actor) : { ...actor, id: 'preview-' + id };
+  copy.transform = { ...actor.transform, x, y };
+  let suffix = 2;
+  while (dest.children.some(child => child.name === copy.name)) copy.name = actor.name + ' ' + suffix++;
+  const remap = (ref: string) => ref === id ? copy.id : bindings.get(ref)!;
+  if (patrol) {
+    copy.enemy = {
+      ...patrol, targetId: patrol.targetId ? remap(patrol.targetId) : null,
+      endX: x + (patrol.endX - actor.transform.x), endY: y + (patrol.endY - actor.transform.y),
+    };
+    if (!Number.isFinite(copy.enemy.endX) || !Number.isFinite(copy.enemy.endY)) {
+      return 'The translated patrol is outside the supported range.';
+    }
+  }
+  const colliders = pairs.map(pair => ({
+    ...pair, id: commit ? newId() : pair.id, aId: remap(pair.aId), bId: remap(pair.bId),
+  }));
+  const events = rules.map(rule => ({
+    ...rule, id: commit ? newId() : rule.id,
+    when: remapTriggerNodes(rule.when, remap),
+    conditions: structuredClone(rule.conditions),
+    do: structuredClone(rule.do).map(action => remapActionRefs(action, remap, sound => sound)),
+  }));
+  const candidate = { ...dest, children: [...dest.children, copy], colliders, rules: events };
+  if (collidersOf(candidate).length !== pairs.length) return 'Choose compatible collision bodies.';
+  const checked = rulesOf(project, candidate);
+  if (checked.length !== events.length || checked.some((rule, i) => rule.do.length !== events[i].do.length)) {
+    return 'A mapped object cannot run its action. Check its type, physics and animation.';
+  }
+  return { copy, dest, colliders, events };
+}
+
 export const MAX_ACTOR_COPIES = 32;
 
 /** Whether a settings value is the one absence already means. */
@@ -3118,6 +3228,23 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const ids = selectionRoots(activeScene(get().project).children, get().selectedIds);
       if (ids.length === 0) return;
       editScene((scene) => removeActors(scene, ids));
+    },
+
+    copyActorToScene: request => {
+      const plan = planActorTransfer(get().project, request, true);
+      if (typeof plan === 'string') return;
+      const { copy, dest, colliders, events } = plan;
+      editProject(project => ({
+        ...project,
+        activeSceneId: dest.id,
+        scenes: project.scenes.map(scene => scene !== dest ? scene : {
+          ...scene,
+          children: [...scene.children, copy],
+          ...(colliders.length ? { colliders: [...(scene.colliders ?? []), ...colliders] } : {}),
+          ...(events.length ? { rules: [...(scene.rules ?? []), ...events] } : {}),
+        }),
+      }));
+      get().select(copy.id);
     },
 
     placeActorCopies: (id, count, dx, dy) => {

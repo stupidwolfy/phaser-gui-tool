@@ -1,5 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  actorDependencies,
+  planActorTransfer,
   actorEvents,
   MAX_ACTOR_COPIES,
   countPrefabSpawns,
@@ -3004,8 +3006,81 @@ function ArrangeRow({ node }: { node: GameObjectNode }) {
           Duplicate
         </button>
       </div>
-      {canPatrol(node, scene) && <ActorCopies key={node.id} node={node} scene={scene} />}
+      {canPatrol(node, scene) && <>
+        <ActorCopies key={node.id} node={node} scene={scene} />
+        <TransferActor key={'transfer-' + node.id} node={node} scene={scene} />
+      </>}
     </Section>
+  );
+}
+
+function TransferActor({ node, scene }: { node: GameObjectNode; scene: SceneDoc }) {
+  const [open, setOpen] = useState(false);
+  return open ? (
+    <TransferForm node={node} scene={scene} cancel={() => setOpen(false)} />
+  ) : (
+    <button className="btn btn--add" onClick={() => setOpen(true)}>Copy actor to another scene</button>
+  );
+}
+
+function TransferForm({ node, scene, cancel }: {
+  node: GameObjectNode; scene: SceneDoc; cancel: () => void;
+}) {
+  const project = useEditorStore(s => s.project);
+  const transfer = useEditorStore(s => s.copyActorToScene);
+  const [destination, setDestination] = useState('');
+  const [x, setX] = useState(node.transform.x);
+  const [y, setY] = useState(node.transform.y);
+  const [bindings, setBindings] = useState(new Map<string, string>());
+  const scenes = project.scenes.filter(s => s !== scene && scenePhysicsOf(s).engine === 'arcade');
+  const dest = scenes.find(s => s.id === destination);
+  const { refs, pairs, rules, inactivePairs } = actorDependencies(project, scene, node);
+  const request = { id: node.id, destination, x, y, bindings };
+  const plan = planActorTransfer(project, request);
+  return (
+    <div>
+      <p className="hint">
+        Copy {node.name} with {pairs.length} collision pairs and {rules.length} tap or contact rules.
+        Variables stay shared. Other triggers stay in {scene.name}.
+      </p>
+      {inactivePairs > 0 && <p className="hint">
+        Skipping {inactivePairs} inactive collision pairs with missing or incompatible partners.
+      </p>}
+      {scenes.length ? <SelectField label="Destination scene" value={destination}
+        options={[{ value: '', label: 'Choose a scene' }, ...scenes.map((s, i) => ({
+          value: s.id, label: (i + 1) + '. ' + s.name,
+        }))]}
+        onChange={id => { setDestination(id); setBindings(new Map()); }} />
+        : <p className="hint">Add another Arcade scene first.</p>}
+      {dest && <>
+        <div className="field-row">
+          <NumberField label="Copy X" value={x} onChange={setX} undoable={false} />
+          <NumberField label="Copy Y" value={y} onChange={setY} undoable={false} />
+        </div>
+        {Array.from(refs, ([ref, roles]) => {
+          const index = scene.children.findIndex(child => child.id === ref);
+          return <div key={ref}>
+            <p className="hint">{Array.from(roles).join(', ')}</p>
+            <SelectField label={'Map ' + (index + 1) + '. ' + (scene.children[index]?.name ?? 'Missing')}
+              value={bindings.get(ref) ?? ''}
+              options={[{ value: '', label: 'Choose an object' }, ...dest.children.map((child, i) => ({
+                value: child.id, label: (i + 1) + '. ' + child.name + ' (' + child.type + ')',
+              }))]}
+              onChange={id => setBindings(new Map(bindings).set(ref, id))} />
+          </div>;
+        })}
+        <p className="hint" role="status">
+          {typeof plan === 'string' ? plan :
+            `${plan.copy.name} at (${x}, ${y})` + (plan.copy.enemy ?
+              `, patrol to (${plan.copy.enemy.endX}, ${plan.copy.enemy.endY})` : '')}
+        </p>
+      </>}
+      <div className="field-row">
+        <button className="btn btn--add" disabled={typeof plan === 'string'}
+          onClick={() => transfer(request)}>Copy actor</button>
+        <button className="btn" onClick={cancel}>Cancel copy</button>
+      </div>
+    </div>
   );
 }
 
