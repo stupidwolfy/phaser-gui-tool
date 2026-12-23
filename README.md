@@ -433,6 +433,19 @@ actor you edit. This works for top-level dynamic Arcade actors without player
 controls or position tweens, up to 32 new actors per placement. Prefab factories
 and runtime spawning are unchanged.
 
+**Copy actor to another scene.** For the same eligible actors, open **Arrange →
+Copy actor to another scene**, choose an Arcade scene and enter the new position.
+Map each listed object to a distinct top-level object in the destination. For
+example, if the guard chases Player and damages Player on overlap, choose the
+new hall's Player once for both roles. Names never select a match automatically.
+The preview shows the translated patrol endpoint. Cancel discards the form.
+
+**Copy actor** opens the destination with the independent copy selected. Undo
+returns to the source in one step. Collision pairs, tap and contact rules,
+including cooldowns, travel with the actor. Project variables stay shared and
+fixed action coordinates stay absolute. Global triggers remain in the source.
+Rules using scene-local sounds cannot be transferred. No linked updates occur.
+
 **Controls.** Any object with a dynamic body can be given **Player controls** — Platformer
 (walk and jump) or Top-down (walk any way), on the arrow keys or WASD, with a walk speed and
 a jump speed. Green arrows on the body outline say which object the keys drive. It exports as an
