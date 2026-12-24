@@ -1,3 +1,4 @@
+import { diagnosticLines, RULE_LIMIT, type DebugRun } from './playDebug';
 import { MIME_EXTENSIONS } from './mime';
 import { assertProjectExportable } from '../core/validation';
 import {
@@ -2700,6 +2701,8 @@ function bodyLines(
 }
 
 interface EmitContext {
+  previewSession?: DebugRun;
+  observer?: { name: string; indexes: Map<string, number> };
   assets: Map<string, UsedAsset>;
   animations: Map<string, UsedAnimation>;
   prefabs: Map<string, UsedPrefab>;
@@ -4454,6 +4457,22 @@ function ruleBodyLines(
       `this.time.delayedCall(${num(rule.when.cooldownMs)}, () => { ${cooldown} = false; });`,
     );
   }
+  const observer = ctx.observer;
+  const index = observer?.indexes.get(rule.id);
+  if (observer && index !== undefined) {
+    const record = (code: number) => `${observer.name}(${index}, ${code});`;
+    body.unshift(record(2));
+    if (!tests.length) return body;
+    // The original short-circuit expression is the only condition evaluation.
+    // In its false branch the cooldown flag still distinguishes the first gate.
+    return [
+      `if (${tests.join(' && ')}) {`,
+      ...body.map(line => '  ' + line),
+      '} else {',
+      cooldown ? `  ${observer.name}(${index}, ${cooldown} ? 1 : 0);` : '  ' + record(0),
+      '}',
+    ];
+  }
   if (tests.length === 0) return body;
   return [`if (${tests.join(' && ')}) {`, ...body.map((line) => `  ${line}`), '}'];
 }
@@ -4830,6 +4849,15 @@ function buildCreateBody(
         ? `${ctx.initVariablesFn}(this, VARIABLES, SAVED_VARIABLES);`
         : `${ctx.initVariablesFn}(this, VARIABLES);`,
     );
+  }
+
+  if (ctx.previewSession) {
+    used.add('window');
+    const name = toIdentifier('observe rule', used);
+    const indexes = new Map(rules.slice(0, RULE_LIMIT).map((rule, i) => [rule.id, i]));
+    ctx.observer = { name, indexes };
+    lines.push(...diagnosticLines(name, ctx.previewSession, project.scenes.indexOf(scene),
+      [...ctx.variables.values()].map(entry => entry.key), indexes.size));
   }
 
   const { lines: soundLines, handles: soundHandles } = buildSoundLines(
@@ -5792,9 +5820,18 @@ export default ${boot.className};
  * always was, so every exported file is byte for byte what it was.
  */
 export function generateRunnableHtml(project: Project, phaserSrc?: string): string {
+  return runnableHtml(project, phaserSrc);
+}
+
+export function generateDebugPreview(project: Project, phaserSrc: string, session: DebugRun): string {
+  return runnableHtml(project, phaserSrc, session);
+}
+
+function runnableHtml(project: Project, phaserSrc?: string, session?: DebugRun): string {
   assertProjectExportable(project);
   const { scenes, ctx, boot, physics, touch, rules, labels, effects, settings } =
     prepare(project);
+  if (session) ctx.previewSession = session;
   // phaserVersion comes from the project file, so it is not trustworthy input
   // for a URL. Anything that is not a plain version falls back to the version
   // this editor targets.

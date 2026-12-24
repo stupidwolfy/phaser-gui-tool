@@ -249,6 +249,17 @@ on a desktop.
   Nothing it does touches your project — Stop throws the running game away and the scene is
   exactly as you left it, down to the last number. Restart plays it again from the top.
   Phaser comes from the editor's own copy, so Play game works with no connection at all
+- **Debug a running game.** In **Play game**, toggle **Debug** to restart with a
+  read-only panel above the game. Pick a rule in the current scene. **Not triggered**
+  means no recorded attempt this run. **Condition not met** means a check failed.
+  **Cooldown active** means the cooldown blocked the attempt before any checks.
+  **Actions started** means the gate passed. An action can still have no visible effect.
+  For example, if a guard overlaps the player, watch Health and the contact rule
+  together to see which check or cooldown stopped the damage.
+  The panel samples locally every 160 ms, shows the last three distinct consecutive
+  outcomes per rule, and resets history on a scene change or restart. It shows up
+  to 128 rules and 64 variables, with text clipped to 256 characters. Toggling
+  Debug restarts Play. Stop discards the session. Downloads contain no debugger.
 - Export the project as real Phaser code: a Scene class per scene in TypeScript or
   JavaScript, or a playable HTML page. Choose **Offline** (**Offline game** on mobile)
   to include Play’s copy of Phaser and the game assets in one file you can open without
