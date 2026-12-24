@@ -1771,3 +1771,31 @@ select {
   padding: 8px 16px;
   border-top: 1px solid var(--border);
 }
+
+/* Reserve space outside the sandbox so touch targets remain unobstructed. */
+.play__debug {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  max-height: 32dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.play__values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  white-space: pre-wrap;
+}
+.play__debug select { min-width: 0; }
+.play__debug + .play__frame { min-height: 0; }
+.play__bar [aria-pressed="true"] { border-color: var(--accent); }
+@media (max-width: 480px) {
+  .play__bar { gap: 4px; padding-inline: 4px; }
+  .play__bar .btn { padding-inline: 6px; }
+}

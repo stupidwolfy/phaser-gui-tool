@@ -1,7 +1,9 @@
 import { IssueSummary } from './IssueSummary';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { activeScene, useEditorStore } from '../core/store';
-import { generateRunnableHtml } from '../io/exportPhaser';
+import { rulesOf, type Project } from '../core/schema';
+import { outcomes, readSample, RULE_LIMIT, VALUE_LIMIT, type PlaySample } from '../io/playDebug';
+import { generateDebugPreview, generateRunnableHtml } from '../io/exportPhaser';
 import { assertProjectExportable } from '../core/validation';
 
 /**
@@ -16,7 +18,7 @@ import { assertProjectExportable } from '../core/validation';
  * Two things about this import are deliberate and neither is obvious.
  *
  * It is the *minified IIFE* build rather than the ESM one, because the page
- * this runs is unchanged from the file a user downloads: a classic `<script>`
+ * and the standalone download both use a classic `<script>`
  * that expects `window.Phaser` to exist by the time the next one runs.
  *
  * And it is reached by path rather than by specifier because Phaser's package
@@ -62,14 +64,10 @@ import phaserRuntimeUrl from '../../node_modules/phaser/dist/phaser.min.js?url';
  *   `EditorScene` keeps on SHUTDOWN exist because a texture outlives a scene,
  *   and nothing outlives a discarded document.
  * - **`sandbox="allow-scripts"` gives the frame an opaque origin**, so the game
- *   cannot reach `parent`, `localStorage` or the autosaved draft. A classic
- *   script from this origin still loads (no CORS on those), WebGL still works,
- *   and `phaserRuntimeUrl` is absolute so srcdoc's inherited base URL is not a
- *   question. What it costs is an error channel: the overlay cannot read the
- *   frame, and giving the page one would mean changing the bytes the export
- *   ships — which is the one property this feature exists to preserve. Errors
- *   go to the browser console, named by frame, which is where a developer tool
- *   should put them.
+ *   cannot read the parent document, localStorage or the autosaved draft.
+ *   The opt-in debug page posts bounded samples to its parent. The panel
+ *   accepts them only from this iframe and session and sends no commands.
+ *   Runtime errors still go to the browser console.
  * - **The game takes the keyboard after its canvas is focused.** Stop therefore
  *   remains the dependable way out. Escape also closes the dialog while focus
  *   is on its control bar, but keystrokes sent into the sandboxed game belong
@@ -92,6 +90,8 @@ function PlayFrame() {
   const stopRef = useRef<HTMLButtonElement>(null);
   /** Bumping this re-keys the iframe, which is the whole of Restart. */
   const [run, setRun] = useState(0);
+  const [debug, setDebug] = useState(false);
+  const frame = useRef<HTMLIFrameElement>(null);
   const returnFocus = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
 
   /**
@@ -103,16 +103,24 @@ function PlayFrame() {
    * ever cost a re-render and a regenerated multi-megabyte string on a store
    * change nobody asked for — an autosave landing, say.
    */
-  const { html, sceneName } = useMemo(() => {
+  const { html, sceneName, project, session } = useMemo(() => {
     const { project } = useEditorStore.getState();
     // Belt-and-braces with the store gate: Restart and future Play entry points
     // use precisely the same pure export validation as downloaded formats.
     assertProjectExportable(project);
+    const session = debug ? crypto.getRandomValues(new Uint32Array(4)).join('-') : '';
     return {
-      html: generateRunnableHtml(project, phaserRuntimeUrl),
+      session,
+      project,
+      html: session ? generateDebugPreview(project, phaserRuntimeUrl, {
+        session,
+        // An opaque host (e.g. a local file) has no addressable target origin.
+        parentOrigin: location.origin === 'null' ? '*' : location.origin,
+      })
+        : generateRunnableHtml(project, phaserRuntimeUrl),
       sceneName: activeScene(project).name,
     };
-  }, [run]);
+  }, [run, debug]);
 
   // Focus the way out, for the moment before the game claims the keyboard and
   // for every moment after a press on this bar brings it back. A sandboxed
@@ -141,9 +149,18 @@ function PlayFrame() {
     >
       <div className="play__bar">
         <span className="play__title" id="play-title">
-          Play game running · {sceneName}
+          Play game running · {debug ? 'Debug' : sceneName}
         </span>
         <IssueSummary inPlayBar />
+        <button
+          className="btn"
+          aria-pressed={debug}
+          aria-label="Debug (restarts Play)"
+          title="Toggle read-only diagnostics and restart Play"
+          onClick={() => { setDebug(!debug); setRun(current => current + 1); }}
+        >
+          Debug
+        </button>
         <button
           className="btn"
           onClick={() => setRun((current) => current + 1)}
@@ -168,7 +185,9 @@ function PlayFrame() {
         caps a project well inside what an attribute holds comfortably. If that
         ever stops being true the swap is one line.
       */}
+      {session && <DebugPanel key={session} project={project} frame={frame} session={session} />}
       <iframe
+        ref={frame}
         key={run}
         className="play__frame"
         title={`${sceneName} — Play game running`}
@@ -177,5 +196,57 @@ function PlayFrame() {
         srcDoc={html}
       />
     </div>
+  );
+}
+
+function DebugPanel({ project, frame, session }: {
+  project: Project;
+  frame: React.RefObject<HTMLIFrameElement | null>;
+  session: string;
+}) {
+  const [sample, setSample] = useState<PlaySample | null>(null);
+  const [selection, setSelection] = useState({ scene: -1, index: 0 });
+  const rules = useMemo(() => project.scenes.map(scene => rulesOf(project, scene)), [project]);
+  useEffect(() => {
+    const counts = rules.map(list => list.length);
+    let previous = '';
+    const receive = (event: MessageEvent) => {
+      const next = readSample(event, frame.current?.contentWindow ?? null, session, counts, project.variables.length);
+      if (!next) return;
+      const signature = JSON.stringify(next);
+      if (signature === previous) return;
+      previous = signature;
+      setSample(next);
+    };
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, [frame, project, rules, session]);
+
+  const index = sample && selection.scene === sample.scene ? selection.index : 0;
+  const history = sample?.history[index] ?? [];
+  return (
+    <aside className="play__debug" aria-label="Play debugger">
+      {!sample ? 'Waiting for scene…' : <>
+        <strong>Scene · {project.scenes[sample.scene].name}</strong>
+        <div className="play__values">
+          {sample.values.map((value, i) => (
+            <span key={i}>{project.variables[i].name} = {value ?? 'Unavailable'}</span>
+          ))}
+          {project.variables.length > VALUE_LIMIT && <span>First {VALUE_LIMIT} variables shown</span>}
+        </div>
+        {sample.history.length ? <>
+          <select className="field__input" aria-label="Watch rule" value={index}
+            onChange={event => setSelection({ scene: sample.scene, index: Number(event.target.value) })}>
+            {rules[sample.scene].slice(0, RULE_LIMIT).map((rule, i) =>
+              <option key={rule.id} value={i}>{i + 1}. {rule.name}</option>)}
+          </select>
+          <div>
+            <strong>{history.length ? outcomes[history[history.length - 1]] : 'Not triggered'}</strong>
+            {history.length > 1 && <div>Earlier · {history.slice(0, -1).map(code => outcomes[code]).join(' → ')}</div>}
+          </div>
+          {rules[sample.scene].length > RULE_LIMIT && <span>First {RULE_LIMIT} rules shown</span>}
+        </> : <span>No active rules</span>}
+      </>}
+    </aside>
   );
 }
