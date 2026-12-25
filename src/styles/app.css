@@ -1799,3 +1799,24 @@ select {
   .play__bar { gap: 4px; padding-inline: 4px; }
   .play__bar .btn { padding-inline: 6px; }
 }
+
+.templates {
+  margin: auto;
+  width: min(22rem, 92vw);
+  padding: 20px;
+  color: var(--text);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.templates::backdrop { background: #0009; }
+.templates p { margin: 8px 0 16px; color: var(--text-dim); }
+.templates label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: var(--touch);
+  cursor: pointer;
+}
+.templates input { accent-color: var(--accent); }
+.templates .btn { display: block; width: 100%; margin-top: 8px; }

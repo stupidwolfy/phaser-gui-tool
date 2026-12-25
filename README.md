@@ -11,8 +11,16 @@ on a desktop.
 On a first visit, press **Play** to try **Pad Run**. Move the yellow circle with the
 arrow keys or the on-screen pad. Collect three mint boosts and dodge the coral hazards.
 Each pad works once per run. Choose **Restart** to try again. Stop Play to edit the
-player, walls, HUD or rules. **New** still starts a minimal project, and a recovered
-draft takes priority over the example.
+player, walls, HUD or rules. A recovered draft takes priority over the example.
+
+Choose **New** (File → **New project** on a phone) or **+ Scene** in the scene tree.
+**Blank** starts empty. **Top-down · Pad Run** and **Platformer · Step Up** include
+editable examples. In Step Up, move with Left and Right and jump with Up, or use the
+touch buttons. Climb both steps to collect all three boosts.
+
+Adding a scene keeps your project settings and gives each example its own variables.
+Restart only resets that example's values. Undo removes the scene and its variables
+together. If you selected a specific Start scene, Play still starts there.
 
 ## What it does
 

@@ -69,7 +69,7 @@ test('rejects unsafe, missing, oversized, and corrupt archives without loading t
   }
 });
 
-test('New opens the minimal project, and draws it where the document says', async ({
+test('Open loads the minimal example, and draws it where the document says', async ({
   editor,
 }) => {
   await expect(editor.treeItems()).toHaveCount(3);
@@ -274,7 +274,7 @@ test('saves a file, starts over, and reopens it', async ({ editor, page }, testI
   page.on('dialog', (dialog) => void dialog.accept());
   await editor.newProject();
   await editor.closePanels();
-  await expect(editor.treeItems()).toHaveCount(3);
+  await expect(editor.treeItems()).toHaveCount(0);
   expect((await editor.findDrawn(MARKER)).count).toBe(0);
 
   await editor.openFile(path);

@@ -59,11 +59,15 @@ test.beforeEach(async ({ page, isMobile }) => {
   });
   await page.goto('./');
   await expect(page.locator('.viewport canvas')).toBeVisible();
-  // Keep the original minimal archive fixture for byte-for-byte disk checks.
-  await button(page, 'New').click();
+  await blank(page);
 });
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+async function blank(page: Page) {
+  await button(page, 'New').click();
+  await expect(page.getByRole('radio', { name: 'Blank' })).toBeChecked();
+  await button(page, 'Create project').click();
+}
 const title = (page: Page) => page.getByLabel('Project name', { exact: true });
 const disk = (page: Page) => page.evaluate(() => {
   const { files, writes, saves, opens } = window.testDisk;
@@ -84,9 +88,17 @@ const nameIn = (bytes: number[]) => parseProjectArchive(new Uint8Array(bytes)).n
 test('confirmed New detaches A before plain Save, cancelled New keeps A', async ({ page }) => {
   await rename(page, 'First');
   await save(page, 'A');
+  await button(page, '+ Rectangle').click();
   await rename(page, 'First edited');
-  page.once('dialog', dialog => dialog.dismiss());
+  await expect.poll(() => draft(page)).toContain('First edited');
+  const beforeCancel = await draft(page);
   await button(page, 'New').click();
+  await page.getByRole('radio', { name: /Platformer/ }).check();
+  await button(page, 'Cancel').click();
+  expect(await draft(page)).toBe(beforeCancel);
+  await expect(button(page, 'Undo')).toBeEnabled();
+  page.once('dialog', dialog => dialog.dismiss());
+  await blank(page);
   await expect(title(page)).toHaveValue('First edited');
   await save(page, 'unexpected');
   const before = await disk(page);
@@ -95,7 +107,7 @@ test('confirmed New detaches A before plain Save, cancelled New keeps A', async 
 
   await rename(page, 'Discard me');
   page.once('dialog', dialog => dialog.accept());
-  await button(page, 'New').click();
+  await blank(page);
   await expect(title(page)).toHaveValue('Untitled Project');
   await rename(page, 'Second');
   await save(page, 'B');
@@ -132,7 +144,7 @@ test('Open is atomic across dismissal, picker cancellation, bad bytes and succes
   await expect.poll(async () => {
     const raw = await draft(page);
     return raw && JSON.parse(raw).scenes[0].children.length;
-  }).toBe(4);
+  }).toBe(1);
   const originalDraft = await draft(page);
   const before = await disk(page);
   await open(page, 'C', false);
@@ -150,7 +162,7 @@ test('Open is atomic across dismissal, picker cancellation, bad bytes and succes
   await save(page, 'unexpected');
   const edited = await disk(page);
   expect(edited.writes).toEqual(['C', 'A', 'A']);
-  expect(parseProjectArchive(new Uint8Array(edited.files.A)).scenes[0].children).toHaveLength(4);
+  expect(parseProjectArchive(new Uint8Array(edited.files.A)).scenes[0].children).toHaveLength(1);
   expect(edited.files.C).toEqual(before.files.C);
   await rename(page, 'Replace this');
   await open(page, 'C', true);
@@ -162,7 +174,7 @@ test('Open is atomic across dismissal, picker cancellation, bad bytes and succes
   expect(done.writes).toEqual(['C', 'A', 'A', 'C']);
   expect(nameIn(done.files.C)).toBe('Third edited');
   expect(done.files.A).toEqual(edited.files.A);
-  await button(page, 'New').click();
+  await blank(page);
   await save(page, 'B');
   expect((await disk(page)).files.C).toEqual(done.files.C);
   expect((await disk(page)).writes.at(-1)).toBe('B');
@@ -181,13 +193,13 @@ test('a recovered draft needs confirmation and has no inherited destination', as
   await expect(title(page)).toHaveValue('Unsaved draft');
   await save(page, 'Recovered');
   expect(nameIn((await disk(page)).files.Recovered)).toBe('Unsaved draft');
-  await button(page, 'New').click();
+  await blank(page);
   await expect(title(page)).toHaveValue('Untitled Project');
   // Run the pending debounce deterministically, including the reset notification.
   await page.clock.install();
   await rename(page, 'Pending');
   page.once('dialog', dialog => dialog.accept());
-  await button(page, 'New').click();
+  await blank(page);
   await page.clock.fastForward(1000);
   expect(await draft(page)).toBeNull();
 });

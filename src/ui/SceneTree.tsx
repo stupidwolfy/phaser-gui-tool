@@ -74,7 +74,7 @@ const countNodes = (nodes: GameObjectNode[]): number =>
  * order — the first row is the object furthest back — and a group's children
  * are the same thing one level down.
  */
-export function SceneTree() {
+export function SceneTree({ onNewScene }: { onNewScene: () => void }) {
   const scene = useActiveScene();
   const addNode = useEditorStore((s) => s.addNode);
   const moveNode = useEditorStore((s) => s.moveNode);
@@ -203,7 +203,7 @@ export function SceneTree() {
         </button>
       </div>
 
-      <ScenesSection />
+      <ScenesSection onNewScene={onNewScene} />
 
       <div className="add-row">
         {ADDABLE.map(({ type, label }) => (
@@ -328,11 +328,10 @@ export function SceneTree() {
  * arriving here by a different route because a switcher chip has no prefix to
  * give it.
  */
-function ScenesSection() {
+function ScenesSection({ onNewScene }: { onNewScene: () => void }) {
   const scenes = useScenes();
   const activeId = useActiveScene().id;
   const setActiveScene = useEditorStore((s) => s.setActiveScene);
-  const addScene = useEditorStore((s) => s.addScene);
 
   return (
     <>
@@ -350,7 +349,7 @@ function ScenesSection() {
               {scene.name}
             </button>
           ))}
-        <button className="btn btn--add" onClick={addScene}>
+        <button className="btn btn--add" onClick={onNewScene}>
           + Scene
         </button>
       </div>
