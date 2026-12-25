@@ -59,6 +59,8 @@ test.beforeEach(async ({ page, isMobile }) => {
   });
   await page.goto('./');
   await expect(page.locator('.viewport canvas')).toBeVisible();
+  // Keep the original minimal archive fixture for byte-for-byte disk checks.
+  await button(page, 'New').click();
 });
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });

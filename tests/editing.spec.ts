@@ -69,7 +69,7 @@ test('rejects unsafe, missing, oversized, and corrupt archives without loading t
   }
 });
 
-test('boots with the starter project, and draws it where the document says', async ({
+test('New opens the minimal project, and draws it where the document says', async ({
   editor,
 }) => {
   await expect(editor.treeItems()).toHaveCount(3);

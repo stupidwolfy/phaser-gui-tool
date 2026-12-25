@@ -30,7 +30,12 @@ export const test = base.extend<{ editor: EditorPage; consoleErrors: string[] }>
 
   editor: async ({ page, isMobile, consoleErrors }, use) => {
     void consoleErrors; // Attach the listeners before the first navigation.
-    await use(await EditorPage.open(page, Boolean(isMobile)));
+    // Editing specs exercise the minimal New project. First-visit tests
+    // open the editor directly and exercise its playable example.
+    const editor = await EditorPage.open(page, Boolean(isMobile));
+    await editor.newProject();
+    await editor.closePanels();
+    await use(editor);
   },
 });
 

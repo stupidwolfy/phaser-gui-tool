@@ -1,3 +1,4 @@
+import { createPadRunProject } from './padRun';
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -2135,7 +2136,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
   };
 
   return {
-    project: newProject(),
+    project: createPadRunProject(),
     selectedIds: [],
     fileName: null,
     dirty: false,

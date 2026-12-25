@@ -393,14 +393,7 @@ export function createScene(name: string, children: GameObjectNode[] = []): Scen
   };
 }
 
-/**
- * A new project is never empty — an empty canvas gives a first-time visitor
- * nothing to click, and no way to tell the editor from a broken page.
- *
- * A scene the user adds to an existing project is empty, and deliberately: by
- * then they have already seen what an object looks like, and three example
- * objects to delete is work rather than a welcome.
- */
+/** The minimal project offered by New. Additional scenes start empty. */
 export function newProject(name = 'Untitled Project'): Project {
   const scene = createScene('MainScene', [
     createNode('rectangle', 480, 320, 'Platform'),
@@ -408,6 +401,10 @@ export function newProject(name = 'Untitled Project'): Project {
     createNode('text', 480, 110, 'Title'),
   ]);
 
+  return projectWithScene(name, scene);
+}
+
+export function projectWithScene(name: string, scene: SceneDoc): Project {
   return {
     schemaVersion: SCHEMA_VERSION,
     name,
