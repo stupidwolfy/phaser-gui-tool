@@ -1,5 +1,7 @@
 import { expect, type CDPSession, type Dialog, type Locator, type Page } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
+import { newProject } from '../../src/core/defaults';
+import { createProjectArchive } from '../../src/io/fileIO';
 import { PREFS_KEY } from '../../src/io/prefs';
 import {
   countColorIn,
@@ -379,9 +381,10 @@ export class EditorPage {
   // -- scenes ----------------------------------------------------------------
 
   /** Adds a scene and switches to it, from the scene panel's switcher row. */
-  async addScene(): Promise<void> {
+  async addScene(choice = 'Blank'): Promise<void> {
     await this.openPanel('scene');
     await this.panel('scene').getByRole('button', { name: '+ Scene', exact: true }).click();
+    await this.chooseTemplate(choice);
     await this.settle();
   }
 
@@ -1177,7 +1180,7 @@ export class EditorPage {
       [PREFS_KEY, SHIPPED_DEFAULTS_KEY] as const,
     );
     await this.reload();
-    await this.newProject();
+    await this.openMinimalExample();
     await this.closePanels();
   }
 
@@ -1687,11 +1690,25 @@ export class EditorPage {
     await this.settle();
   }
 
+  async openMinimalExample(): Promise<void> {
+    await this.openFile({
+      name: 'example.phaser.zip', mimeType: 'application/zip',
+      buffer: Buffer.from(createProjectArchive(newProject())),
+    });
+    await expect(this.treeItems()).toHaveCount(3);
+  }
+
+  private async chooseTemplate(choice: string) {
+    const dialog = this.page.locator('dialog.templates');
+    await dialog.getByRole('radio', { name: choice, exact: true }).check();
+    await dialog.getByRole('button', { name: /^Create (scene|project)$/ }).click();
+  }
+
   /**
    * Discards the project and starts a new one.
    *
    * The confirm has to be accepted, and without that this method **silently
-   * does nothing** on a dirty project: `handleNew` asks before discarding, and
+   * does nothing** on a dirty project: `create` asks before discarding, and
    * Playwright dismisses a dialog it has no handler for. Every existing caller
    * happens to follow this with `openFile`, which replaces the project anyway —
    * so the no-op was invisible until a test called this and then went on using
@@ -1702,7 +1719,7 @@ export class EditorPage {
    * anywhere in the test — a remove confirm, say, which some specs deliberately
    * dismiss.
    */
-  async newProject(): Promise<void> {
+  async newProject(choice = 'Blank'): Promise<void> {
     const accept = (dialog: Dialog) => void dialog.accept();
     this.page.on('dialog', accept);
     try {
@@ -1710,6 +1727,7 @@ export class EditorPage {
       await this.panel('file')
         .getByRole('button', { name: this.isMobile ? 'New project' : 'New', exact: true })
         .click();
+      await this.chooseTemplate(choice);
       await this.settle();
     } finally {
       this.page.off('dialog', accept);
@@ -1744,7 +1762,7 @@ export class EditorPage {
   }
 
   /** Opens a project file through the `<input type="file">` path. */
-  async openFile(path: string): Promise<void> {
+  async openFile(path: string | { name: string; mimeType: string; buffer: Buffer }): Promise<void> {
     await this.openPanel('file');
     const chooser = this.page.waitForEvent('filechooser');
     // This helper explicitly replaces the project. Accept only that prompt.

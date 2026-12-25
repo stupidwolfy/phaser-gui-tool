@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type Phaser from 'phaser';
 import phaserRuntimeUrl from '../node_modules/phaser/dist/phaser.min.js?url';
 import phaserLicense from '../node_modules/phaser/LICENSE.md?raw';
+import type { Template } from './core/padRun';
 import { useEditorStore } from './core/store';
 import { clearDraft, loadDraft, scheduleDraftSave } from './io/autosave';
 import { type FileHandle, ProjectParseError, downloadFile, encodeDataUrl, openProject, saveProject } from './io/fileIO';
@@ -134,8 +135,26 @@ export default function App() {
     }
   }, [busy, notify]);
 
-  const handleNew = useCallback(() => {
+  const chooser = useRef<HTMLDialogElement>(null);
+  const [creating, setCreating] = useState<'project' | 'scene' | null>(null);
+  const [template, setTemplate] = useState<Template>('blank');
+  useEffect(() => {
+    if (creating) chooser.current?.showModal();
+  }, [creating]);
+
+  function choose(kind: 'project' | 'scene') {
     if (busy()) return;
+    setTemplate('blank');
+    setCreating(kind);
+  }
+
+  const create = () => {
+    chooser.current?.close();
+    if (!creating || busy()) return;
+    if (creating === 'scene') {
+      useEditorStore.getState().addScene(template);
+      return;
+    }
     if (
       useEditorStore.getState().dirty &&
       !window.confirm('Discard unsaved changes and start a new project?')
@@ -143,10 +162,10 @@ export default function App() {
       return;
     }
     destination.current = null;
-    useEditorStore.getState().resetProject();
+    useEditorStore.getState().resetProject(template);
     clearDraft();
     fitView(gameRef.current);
-  }, [busy]);
+  };
 
   // Keyboard shortcuts, skipped while a field has focus so Ctrl+Z still means
   // "undo my typing" inside an input.
@@ -400,7 +419,7 @@ export default function App() {
   }, [notify]);
 
   const actions: ToolbarActions = {
-    onNew: handleNew,
+    onNew: () => choose('project'),
     onExportSceneTs: () => handleExportScene('ts'),
     onExportSceneJs: () => handleExportScene('js'),
     onExportHtml: () => void handleExportHtml(false),
@@ -431,10 +450,32 @@ export default function App() {
             />
           </>
         }
-        tree={<SceneTree />}
+        tree={<SceneTree onNewScene={() => choose('scene')} />}
         inspector={<Inspector />}
         fileMenu={<FilePanel actions={actions} />}
       />
+      {creating && (
+        <dialog className="templates" ref={chooser} aria-labelledby="template-title"
+          onClose={() => setCreating(null)} onKeyDown={(event) => event.stopPropagation()}>
+          <h2 id="template-title">New {creating}</h2>
+          <p>{creating === 'scene'
+            ? 'Add an independent scene to this project.'
+            : 'Choose a template to replace the current project.'}</p>
+          {([
+            ['blank', 'Blank'],
+            ['topDown', 'Top-down · Pad Run'],
+            ['platformer', 'Platformer · Step Up'],
+          ] as const).map(([id, label]) => (
+            <label key={id}>
+              <input type="radio" name="template" checked={template === id}
+                onChange={() => setTemplate(id)} />
+              {label}
+            </label>
+          ))}
+          <button className="btn btn--primary" onClick={create}>Create {creating}</button>
+          <button className="btn" onClick={() => chooser.current?.close()}>Cancel</button>
+        </dialog>
+      )}
       <PlayOverlay />
       <HelpDialog />
       <ExportBundleDialog notify={notify} />

@@ -1,4 +1,4 @@
-import { createPadRunProject } from './padRun';
+import { templateProject, templateScene, type Template } from './padRun';
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -6,11 +6,9 @@ import {
   cloneWithNewIds,
   createInstanceNode,
   createNode,
-  createScene,
   createTilemapLayer,
   defaultPhysicsBody,
   defaultSceneSound,
-  newProject,
 } from './defaults';
 import {
   alignDeltas,
@@ -411,7 +409,7 @@ export interface EditorState {
 
   // -- document lifecycle ----------------------------------------------------
   loadProject: (project: Project, fileName: string | null, recovered?: boolean) => void;
-  resetProject: () => void;
+  resetProject: (template: Template) => void;
   markSaved: (fileName: string, snapshot: Project) => void;
   renameProject: (name: string) => void;
   /**
@@ -443,7 +441,7 @@ export interface EditorState {
    */
   setActiveScene: (id: string) => void;
   /** Adds an empty scene and switches to it, in one undo step. */
-  addScene: () => void;
+  addScene: (template?: Template) => void;
   /**
    * Copies the active scene — objects, guides and all, with fresh ids — and
    * switches to the copy.
@@ -1708,9 +1706,9 @@ function unusedSceneName(project: Project, base?: string): string {
  * number, and the row the user is editing may not be the one their rule reads.
  * Arriving unique means that never happens by default.
  */
-function unusedVariableName(project: Project): string {
+function unusedVariableName(project: Project, base?: string): string {
   const taken = new Set(project.variables.map((variable) => variable.name));
-  const stem = `Variable ${project.variables.length + 1}`;
+  const stem = base ?? `Variable ${project.variables.length + 1}`;
   let candidate = stem;
   let n = 2;
   while (taken.has(candidate)) candidate = `${stem} ${n++}`;
@@ -2136,7 +2134,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
   };
 
   return {
-    project: createPadRunProject(),
+    project: templateProject('topDown'),
     selectedIds: [],
     fileName: null,
     dirty: false,
@@ -2278,9 +2276,9 @@ export const useEditorStore = create<EditorState>((set, get) => {
         previewMotion: false,
       }),
 
-    resetProject: () =>
+    resetProject: (template) =>
       set({
-        project: newProject(),
+        project: templateProject(template),
         fileName: null,
         selectedIds: [],
         dirty: false,
@@ -2323,11 +2321,14 @@ export const useEditorStore = create<EditorState>((set, get) => {
           : { ...project, activeSceneId: id },
       ),
 
-    addScene: () =>
+    addScene: (template = 'blank') =>
       editProject((project) => {
-        const scene = createScene(unusedSceneName(project));
+        const { scene, variables } = templateScene(template);
+        scene.name = unusedSceneName(project, template === 'blank' ? undefined : scene.name);
+        for (const variable of variables) variable.name = unusedVariableName(project, variable.name);
         return {
           ...project,
+          variables: [...project.variables, ...variables],
           scenes: [...project.scenes, scene],
           activeSceneId: scene.id,
         };

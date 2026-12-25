@@ -393,7 +393,7 @@ export function createScene(name: string, children: GameObjectNode[] = []): Scen
   };
 }
 
-/** The minimal project offered by New. Additional scenes start empty. */
+/** Legacy three-object example used by existing project fixtures. */
 export function newProject(name = 'Untitled Project'): Project {
   const scene = createScene('MainScene', [
     createNode('rectangle', 480, 320, 'Platform'),
