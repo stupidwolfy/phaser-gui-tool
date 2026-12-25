@@ -409,9 +409,9 @@ export interface EditorState {
   scaleNode: (id: string, axis: 'x' | 'y', value: number) => void;
 
   // -- document lifecycle ----------------------------------------------------
-  loadProject: (project: Project, fileName: string | null) => void;
+  loadProject: (project: Project, fileName: string | null, recovered?: boolean) => void;
   resetProject: () => void;
-  markSaved: (fileName: string) => void;
+  markSaved: (fileName: string, snapshot: Project) => void;
   renameProject: (name: string) => void;
   /**
    * Merges a patch into `project.settings`, in one undo step.
@@ -2261,12 +2261,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
       );
     },
 
-    loadProject: (project, fileName) =>
+    loadProject: (project, fileName, recovered = false) =>
       set({
         project,
         fileName,
         selectedIds: [],
-        dirty: false,
+        dirty: recovered,
         past: [],
         future: [],
         txDepth: 0,
@@ -2293,7 +2293,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         previewMotion: false,
       }),
 
-    markSaved: (fileName) => set({ fileName, dirty: false }),
+    markSaved: (fileName, snapshot) => set(state => ({ fileName, dirty: state.project !== snapshot })),
 
     renameProject: (name) =>
       set((state) => ({ project: { ...state.project, name }, dirty: true })),
