@@ -57,6 +57,7 @@ export function loadDraft(): Project | null {
 }
 
 export function clearDraft(): void {
+  clearTimeout(timer);
   try {
     localStorage.removeItem(DRAFT_KEY);
   } catch {

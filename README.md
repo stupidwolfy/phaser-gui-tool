@@ -488,6 +488,12 @@ the same file. Everywhere else — including Chrome on Android and Safari on iOS
 downloads the file, and **Open** uses a normal file picker. That fallback is the path most
 phone users take, not a degraded mode.
 
+**New** forgets the previous save destination. Where the browser supports writing
+back to a file, the first Save in a new project asks for a destination. **Save As**
+chooses a new one. New and Open ask before replacing unsaved work. Cancelling or
+opening an invalid archive leaves your edits, undo history and save destination
+intact. A restored browser draft is treated as unsaved and has no file attached.
+
 The archive contains a `project.json` manifest plus binary assets at deterministic paths:
 `assets/images/<id>.png` (or `.jpg`), `assets/audio/<id>.<format>`, and
 `assets/fonts/<id>.<format>`. The manifest references those paths and never embeds asset

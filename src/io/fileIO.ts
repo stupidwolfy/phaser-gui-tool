@@ -56,7 +56,7 @@ interface FileSystemWritable {
   write: (data: string | Blob | Uint8Array) => Promise<void>;
   close: () => Promise<void>;
 }
-interface FileHandle {
+export interface FileHandle {
   name: string;
   createWritable: () => Promise<FileSystemWritable>;
   getFile: () => Promise<File>;
@@ -76,18 +76,6 @@ const picker = (): PickerWindow => window as unknown as PickerWindow;
 
 export const supportsFileSystemAccess = (): boolean =>
   typeof window !== 'undefined' && typeof picker().showSaveFilePicker === 'function';
-
-/**
- * The handle of the file we last saved to or opened, so plain "Save" can write
- * straight back without re-prompting. Null whenever we are on the fallback path,
- * where every save is necessarily a fresh download.
- */
-let currentHandle: FileHandle | null = null;
-
-export const hasFileHandle = (): boolean => currentHandle !== null;
-export const clearFileHandle = (): void => {
-  currentHandle = null;
-};
 
 export function suggestedFileName(project: Project): string {
   const slug =
@@ -245,11 +233,9 @@ export function parseProjectArchive(bytes: Uint8Array): Project {
   return project;
 }
 
-export interface SaveResult {
-  /** False when the user dismissed the picker — not an error, just a no-op. */
-  saved: boolean;
-  fileName?: string;
-}
+export type SaveResult =
+  | { saved: false }
+  | { saved: true; fileName: string; handle: FileHandle | null };
 
 /**
  * Hands the browser a file to save. Exported because code export uses the same
@@ -278,11 +264,11 @@ export function downloadFile(
 }
 
 /**
- * @param forcePrompt "Save As" — always ask for a location, even if we hold a handle.
+ * Only plain Save supplies a destination. New documents and Save As prompt.
  */
 export async function saveProject(
   project: Project,
-  forcePrompt = false,
+  destination: FileHandle | null = null,
 ): Promise<SaveResult> {
   const contents = createProjectArchive(project);
   const fileName = suggestedFileName(project);
@@ -290,30 +276,25 @@ export async function saveProject(
   const showSaveFilePicker = picker().showSaveFilePicker;
   if (showSaveFilePicker) {
     try {
-      const handle =
-        !forcePrompt && currentHandle
-          ? currentHandle
-          : await showSaveFilePicker({
-              suggestedName: fileName,
-              types: [FILE_TYPE_OPTIONS],
-            });
+      const handle = destination ?? await showSaveFilePicker({
+        suggestedName: fileName,
+        types: [FILE_TYPE_OPTIONS],
+      });
       const writable = await handle.createWritable();
       await writable.write(contents);
       await writable.close();
-      currentHandle = handle;
-      return { saved: true, fileName: handle.name };
+      return { saved: true, fileName: handle.name, handle };
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
         return { saved: false };
       }
       // A revoked permission or a handle gone stale shouldn't lose the user's
       // work — fall through to the download path rather than throwing.
-      currentHandle = null;
     }
   }
 
   downloadFile(contents, fileName, 'application/zip');
-  return { saved: true, fileName };
+  return { saved: true, fileName, handle: null };
 }
 
 export class ProjectParseError extends Error {}
@@ -841,6 +822,7 @@ function parseSettings(value: unknown): { settings?: ProjectSettings } {
 }
 
 export interface OpenResult {
+  handle: FileHandle | null;
   project: Project;
   fileName: string;
 }
@@ -866,8 +848,11 @@ export async function openProject(): Promise<OpenResult | null> {
       const project = await parseProjectFile(file);
       // Legacy JSON is import-only: Save always produces an archive and must
       // never silently overwrite the user's migration source with ZIP bytes.
-      currentHandle = file.name.toLowerCase().endsWith(FILE_EXTENSION) ? handle : null;
-      return { project, fileName: handle.name };
+      return {
+        project,
+        fileName: handle.name,
+        handle: file.name.toLowerCase().endsWith(FILE_EXTENSION) ? handle : null,
+      };
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return null;
       if (error instanceof ProjectParseError) throw error;
@@ -878,8 +863,7 @@ export async function openProject(): Promise<OpenResult | null> {
   const file = await pickFileViaInput('.phaser.zip,.phaser.json,.zip,.json,application/zip,application/json');
   if (!file) return null;
   const project = await parseProjectFile(file);
-  currentHandle = null; // No handle on this path: saving re-downloads.
-  return { project, fileName: file.name };
+  return { project, fileName: file.name, handle: null };
 }
 
 /**

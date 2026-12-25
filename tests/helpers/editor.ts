@@ -1745,9 +1745,19 @@ export class EditorPage {
   async openFile(path: string): Promise<void> {
     await this.openPanel('file');
     const chooser = this.page.waitForEvent('filechooser');
-    await this.panel('file')
-      .getByRole('button', { name: this.isMobile ? 'Open project…' : 'Open', exact: true })
-      .click();
+    // This helper explicitly replaces the project. Accept only that prompt.
+    const confirmOpen = (dialog: Dialog) => {
+      if (dialog.message() === 'Discard unsaved changes and open another project?') void dialog.accept();
+      else void dialog.dismiss();
+    };
+    this.page.on('dialog', confirmOpen);
+    try {
+      await this.panel('file')
+        .getByRole('button', { name: this.isMobile ? 'Open project…' : 'Open', exact: true })
+        .click();
+    } finally {
+      this.page.off('dialog', confirmOpen);
+    }
     await (await chooser).setFiles(path);
     await this.settle();
   }

@@ -4,7 +4,7 @@ import phaserRuntimeUrl from '../node_modules/phaser/dist/phaser.min.js?url';
 import phaserLicense from '../node_modules/phaser/LICENSE.md?raw';
 import { useEditorStore } from './core/store';
 import { clearDraft, loadDraft, scheduleDraftSave } from './io/autosave';
-import { ProjectParseError, downloadFile, encodeDataUrl, openProject, saveProject } from './io/fileIO';
+import { type FileHandle, ProjectParseError, downloadFile, encodeDataUrl, openProject, saveProject } from './io/fileIO';
 import {
   exportFileName,
   generateRunnableHtml,
@@ -38,6 +38,10 @@ const NUDGE_STEPS: Record<string, { dx: number; dy: number }> = {
 export default function App() {
   const isMobile = useIsMobile();
   const gameRef = useRef<Phaser.Game | null>(null);
+  // File capabilities belong to the active document, never to undo history,
+  // serialized project data or a previously mounted editor.
+  const destination = useRef<FileHandle | null>(null);
+  const fileBusy = useRef(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const notify = useCallback((message: string) => {
@@ -48,7 +52,8 @@ export default function App() {
   // Restore the autosaved draft on first load, so a killed tab isn't lost work.
   useEffect(() => {
     const draft = loadDraft();
-    if (draft) useEditorStore.getState().loadProject(draft, null);
+    // A recovered draft has no verified on-disk counterpart or file handle.
+    if (draft) useEditorStore.getState().loadProject(draft, null, true);
   }, []);
 
   // Keep the draft current. Subscribing outside React avoids re-rendering the
@@ -71,27 +76,50 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, []);
 
+  // Serialize file commands (including shortcuts), while still allowing edits.
+  const busy = useCallback(() => {
+    if (!fileBusy.current) return false;
+    notify('Finish the current file operation first.');
+    return true;
+  }, [notify]);
+
   const handleSave = useCallback(
     async (forcePrompt: boolean) => {
+      if (busy()) return;
       const { project, markSaved } = useEditorStore.getState();
-      useEditorStore.getState().showValidationIssues(validateProject(project));
+      fileBusy.current = true;
       try {
-        const result = await saveProject(project, forcePrompt);
+        useEditorStore.getState().showValidationIssues(validateProject(project));
+        const result = await saveProject(project, forcePrompt ? null : destination.current);
         if (result.saved) {
-          markSaved(result.fileName ?? project.name);
-          notify(`Saved ${result.fileName ?? ''}`.trim());
+          destination.current = result.handle;
+          markSaved(result.fileName, project);
+          notify(useEditorStore.getState().dirty
+            ? `Saved ${result.fileName}. Newer edits are still unsaved.`
+            : `Saved ${result.fileName}`);
         }
       } catch (error) {
         notify(error instanceof Error ? error.message : 'Could not save the project.');
+      } finally {
+        fileBusy.current = false;
       }
     },
-    [notify],
+    [busy, notify],
   );
 
   const handleOpen = useCallback(async () => {
+    if (busy()) return;
+    const { dirty, project } = useEditorStore.getState();
+    if (dirty && !window.confirm('Discard unsaved changes and open another project?')) return;
+    fileBusy.current = true;
     try {
       const result = await openProject();
       if (!result) return;
+      if (useEditorStore.getState().project !== project) {
+        notify('The project changed while opening a file. Your edits were kept. Try Open again.');
+        return;
+      }
+      destination.current = result.handle;
       useEditorStore.getState().loadProject(result.project, result.fileName);
       fitView(gameRef.current);
       notify(`Opened ${result.fileName}`);
@@ -101,20 +129,24 @@ export default function App() {
           ? error.message
           : 'Could not open that file.',
       );
+    } finally {
+      fileBusy.current = false;
     }
-  }, [notify]);
+  }, [busy, notify]);
 
   const handleNew = useCallback(() => {
+    if (busy()) return;
     if (
       useEditorStore.getState().dirty &&
       !window.confirm('Discard unsaved changes and start a new project?')
     ) {
       return;
     }
+    destination.current = null;
     useEditorStore.getState().resetProject();
     clearDraft();
     fitView(gameRef.current);
-  }, []);
+  }, [busy]);
 
   // Keyboard shortcuts, skipped while a field has focus so Ctrl+Z still means
   // "undo my typing" inside an input.
