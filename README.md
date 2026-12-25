@@ -8,6 +8,12 @@ No install, no account, no server. Projects are saved as a `.phaser.zip` archive
 own device, and nothing you make is ever uploaded anywhere. It works on a phone as well as
 on a desktop.
 
+On a first visit, press **Play** to try **Pad Run**. Move the yellow circle with the
+arrow keys or the on-screen pad. Collect three mint boosts and dodge the coral hazards.
+Each pad works once per run. Choose **Restart** to try again. Stop Play to edit the
+player, walls, HUD or rules. **New** still starts a minimal project, and a recovered
+draft takes priority over the example.
+
 ## What it does
 
 - Place rectangles, ellipses, text, images, stretchable panels and tiled backgrounds in a

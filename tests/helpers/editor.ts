@@ -90,7 +90,7 @@ export class EditorPage {
     readonly isMobile: boolean,
   ) {}
 
-  static async open(page: Page, isMobile: boolean): Promise<EditorPage> {
+  static async open(page: Page, isMobile: boolean, shippedSections = false): Promise<EditorPage> {
     // Headless Chromium exposes the File System Access API but can never
     // resolve it — there is no picker UI — so a save through it hangs forever.
     // Removing it also makes both projects exercise the download/<input>
@@ -120,7 +120,7 @@ export class EditorPage {
     //
     // `useShippedSectionDefaults` below opts out, for the one spec whose
     // subject is the collapsing itself.
-    await page.addInitScript(
+    if (!shippedSections) await page.addInitScript(
       ([key, optOut]) => {
         try {
           if (localStorage.getItem(optOut) === null) {
@@ -1177,6 +1177,8 @@ export class EditorPage {
       [PREFS_KEY, SHIPPED_DEFAULTS_KEY] as const,
     );
     await this.reload();
+    await this.newProject();
+    await this.closePanels();
   }
 
   /**
