@@ -36,7 +36,10 @@ const NUDGE_STEPS: Record<string, { dx: number; dy: number }> = {
   ArrowDown: { dx: 0, dy: 1 },
 };
 
-export default function App() {
+export default function App({ active, onThree }: {
+  active: boolean;
+  onThree: (create: boolean) => void;
+}) {
   const isMobile = useIsMobile();
   const gameRef = useRef<Phaser.Game | null>(null);
   // File capabilities belong to the active document, never to undo history,
@@ -53,6 +56,11 @@ export default function App() {
   const [draftStatus, setDraftStatus] = useState(emptyDraft);
   const [draft] = useState(() => new BrowserDraft(setDraftStatus));
   const [fileStatus, setFileStatus] = useState('No file attached');
+
+  useEffect(() => {
+    if (active) gameRef.current?.resume();
+    else gameRef.current?.pause();
+  }, [active]);
 
   useEffect(() => {
     const recovered = draft.restore();
@@ -157,7 +165,7 @@ export default function App() {
 
   const chooser = useRef<HTMLDialogElement>(null);
   const [creating, setCreating] = useState<'project' | 'scene' | null>(null);
-  const [template, setTemplate] = useState<Template>('blank');
+  const [template, setTemplate] = useState<Template | 'threePadRun'>('blank');
   useEffect(() => {
     if (creating) chooser.current?.showModal();
   }, [creating]);
@@ -171,6 +179,10 @@ export default function App() {
   const create = () => {
     chooser.current?.close();
     if (!creating || busy()) return;
+    if (template === 'threePadRun') {
+      onThree(true);
+      return;
+    }
     if (creating === 'scene') {
       useEditorStore.getState().addScene(template);
       return;
@@ -191,6 +203,7 @@ export default function App() {
   // Keyboard shortcuts, skipped while a field has focus so Ctrl+Z still means
   // "undo my typing" inside an input.
   useEffect(() => {
+    if (!active) return;
     // Held arrow keys repeat at the OS rate, and every repeat is a store edit.
     // One transaction per press-and-hold keeps a nudge to a single undo step,
     // the same way a drag does. The timer is the fallback for a keyup lost to
@@ -394,7 +407,7 @@ export default function App() {
       window.removeEventListener('blur', endNudge);
       endNudge();
     };
-  }, [handleSave, handleOpen]);
+  }, [active, handleSave, handleOpen]);
 
   // Export always downloads rather than using the file picker: there is no
   // existing handle to write back to, and generated files are throwaway output.
@@ -467,6 +480,7 @@ export default function App() {
             <Viewport
               onReady={(game) => {
                 gameRef.current = game;
+                if (!active) game.pause();
               }}
             />
             <ZoomBar
@@ -499,8 +513,20 @@ export default function App() {
               {label}
             </label>
           ))}
+          {creating === 'project' && (
+            <label>
+              <input type="radio" name="template" checked={template === 'threePadRun'}
+                onChange={() => setTemplate('threePadRun')} />
+              3D · Pad Run (Three.js)
+            </label>
+          )}
           <button className="btn btn--primary" onClick={create}>Create {creating}</button>
           <button className="btn" onClick={() => chooser.current?.close()}>Cancel</button>
+          {creating === 'project' && (
+            <button className="btn" onClick={() => { chooser.current?.close(); onThree(false); }}>
+              Open or resume 3D editor
+            </button>
+          )}
         </dialog>
       )}
       <PlayOverlay />

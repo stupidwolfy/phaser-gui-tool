@@ -22,6 +22,44 @@ Adding a scene keeps your project settings and gives each example its own variab
 Restart only resets that example's values. Undo removes the scene and its variables
 together. If you selected a specific Start scene, Play still starts there.
 
+## Experimental Three.js editor
+
+Run `npm ci` and `npm run dev -- --host 127.0.0.1`, then open
+<http://127.0.0.1:5173/phaser-gui-tool/> in a browser with WebGL 2. Choose **New → 3D · Pad Run (Three.js)**.
+Select an object in **Scene** or in the viewport. Use **Inspector** or the **Move**, **Rotate**
+and **Scale** handles to edit it. Drag in **Orbit** to look around. Scroll or pinch to zoom.
+
+Use **Play** to collect the five pickups with WASD, the arrow keys, or the on-screen pad.
+Use **Restart** to retry and **Stop** to edit again. Set a mesh's **Gameplay role** to
+**Player**, **Wall** or **Collectible** to change the game. The player moves along the
+ground plane and walls block it using axis-aligned bounds.
+
+**Save project** downloads a `.scene3d.json` file that **Open project** can reopen.
+**Export offline HTML** downloads a game you can open directly from disk.
+Use **Back to 2D** to return to Phaser and **New → Open or resume 3D editor** to come back.
+Each editor has its own browser draft and undo history. This prototype covers a single
+scene with one game camera. Gravity and rigid-body simulation are deferred.
+
+In **Assets**, choose **Import GLB**, then **Place** to add a model to the scene.
+Each placed model is one editable object with its original internal transforms.
+Use **Duplicate model** in the inspector or place the same asset again to reuse its
+geometry and materials. An asset can be removed after its last instance is deleted.
+The project keeps the original GLB bytes once per asset, including unused library
+entries. Offline HTML carries the models placed in the scene. Version 1 projects
+open with an empty library and save as version 2.
+
+Import static glTF 2.0 triangle meshes with embedded PNG or JPEG textures. The library
+holds up to 32 models, 8 MiB per GLB and 16 MiB of source bytes in total. External
+resources, skins, animation and formats requiring separate decoders such as Draco,
+Meshopt and KTX2 are unsupported. Save large projects to a file. When browser storage
+fills, the current edits stay in memory and the last successful draft stays available.
+
+**Assets → Generate 3D Asset** can reconstruct a colored mesh from a transparent
+PNG cutout on a hardware WebGPU adapter. The first run asks before downloading
+484.8 MB of model files. Generation runs locally in a worker and the browser
+caches the files for later runs. Review the preview, choose **Add to Asset
+Library**, then use **Place**. [Model sources and verification](docs/TRIPOSR.md).
+
 ## What it does
 
 - Place rectangles, ellipses, text, images, stretchable panels and tiled backgrounds in a

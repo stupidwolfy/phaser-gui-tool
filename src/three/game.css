@@ -1,0 +1,59 @@
+.three-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.three-game-hud {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(10px, 2vw, 22px);
+  color: #eef6ff;
+  font: 600 14px/1.4 system-ui, sans-serif;
+  pointer-events: none;
+}
+
+.three-game-score, .three-game-input {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.three-game-hud strong, .three-game-hud span, .three-game-hud button {
+  padding: 8px 12px;
+  border: 1px solid #7290ad;
+  border-radius: 8px;
+  background: #111e2e;
+  color: inherit;
+}
+
+.three-game-hud button {
+  min-height: 44px;
+  font: inherit;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  pointer-events: auto;
+}
+
+.three-game-hud button:active { background: #345874; }
+.three-game-hud button:focus-visible { outline: 3px solid #ffcf68; }
+
+.three-game-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 44px);
+  gap: 4px;
+  margin-left: auto;
+}
+
+.three-game-pad button:first-child { grid-column: 2; }
+.three-game-pad button:nth-child(2) { grid-column: 1; }
+
+@media (pointer: coarse) {
+  .three-game-input span { display: none; }
+}

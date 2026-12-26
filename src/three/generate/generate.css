@@ -1,0 +1,12 @@
+.model-generation {
+  width: min(520px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+}
+
+.model-generation__preview {
+  height: clamp(190px, 37dvh, 330px);
+  background: #101a2b;
+}
+
+.model-generation progress { display: block; width: 100%; }
