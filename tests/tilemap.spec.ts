@@ -178,7 +178,7 @@ test('filling lays every cell, and the eraser takes one back', async ({ editor }
   expect(erased.count).toBeLessThan(filled.count);
 });
 
-test('the map survives a save and an open, at schema 12', async ({ editor, page }, testInfo) => {
+test('the map survives a save and an open, at schema 12', async ({ editor }, testInfo) => {
   await setup(editor);
   await editor.setField('Name', 'Ground');
   await editor.pickTile(0);
@@ -216,7 +216,6 @@ test('the map survives a save and an open, at schema 12', async ({ editor, page 
   const path = testInfo.outputPath('tilemap.phaser.json');
   await fs.writeFile(path, saved.contents, 'utf8');
 
-  page.on('dialog', (dialog) => void dialog.accept());
   await editor.newProject();
   await editor.closePanels();
   expect((await editor.findDrawn(TILES[0])).count).toBe(0);
@@ -396,7 +395,7 @@ test('the last layer cannot be deleted, and a second one can', async ({ editor }
   ).toBe(false);
 });
 
-test('layers survive a save and an open, in order', async ({ editor, page }, testInfo) => {
+test('layers survive a save and an open, in order', async ({ editor }, testInfo) => {
   await twoLayers(editor);
   await editor.setLayerVisible('Walls', false);
 
@@ -415,7 +414,6 @@ test('layers survive a save and an open, in order', async ({ editor, page }, tes
   const path = testInfo.outputPath('tilemap-layers.phaser.json');
   await fs.writeFile(path, saved.contents, 'utf8');
 
-  page.on('dialog', (dialog) => void dialog.accept());
   await editor.newProject();
   await editor.openFile(path);
   await editor.closePanels();

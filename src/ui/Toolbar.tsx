@@ -163,8 +163,8 @@ export function Toolbar({
           more weight here than it would in an app with a backend. */}
       <span
         className={`toolbar__dirty ${dirty ? 'is-dirty' : ''}`}
-        title={dirty ? 'Unsaved changes' : 'Saved'}
-        aria-label={dirty ? 'Unsaved changes' : 'Saved'}
+        title={dirty ? 'Unsaved changes' : 'No unsaved changes'}
+        aria-label={dirty ? 'Unsaved changes' : 'No unsaved changes'}
       >
         {dirty ? '●' : ''}
       </span>
@@ -403,10 +403,10 @@ export function FilePanel({ actions }: { actions: ToolbarActions }) {
 
       <p className="hint">
         {fileName ? `Last file: ${fileName}. ` : ''}
-        {dirty ? 'You have unsaved changes.' : 'All changes saved.'}
+        {dirty ? 'You have unsaved changes.' : 'No unsaved changes.'}
       </p>
       <p className="hint">
-        Projects are saved to your device — nothing is uploaded anywhere.
+        Check downloads after saving without a file picker. Nothing is uploaded.
       </p>
     </div>
   );

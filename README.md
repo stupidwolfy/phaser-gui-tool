@@ -508,6 +508,17 @@ chooses a new one. New and Open ask before replacing unsaved work. Cancelling or
 opening an invalid archive leaves your edits, undo history and save destination
 intact. A restored browser draft is treated as unsaved and has no file attached.
 
+The strip under the toolbar shows the browser draft separately from file saves.
+A pending edit has not reached the draft yet. If browser storage fills up or a
+write fails, the last successful checkpoint of this project stays in place.
+Reloading restores that checkpoint, so newer edits may be missing. If no write
+succeeded, there is no draft to restore. Confirming New or opening another file
+retires the previous draft. This is one recovery slot shared by the editor's tabs.
+
+Save a file before closing the tab. A download request cannot confirm that a
+file reached your device. Check your downloads before discarding edits. Only a
+completed direct file write marks edited work saved.
+
 The archive contains a `project.json` manifest plus binary assets at deterministic paths:
 `assets/images/<id>.png` (or `.jpg`), `assets/audio/<id>.<format>`, and
 `assets/fonts/<id>.<format>`. The manifest references those paths and never embeds asset
