@@ -173,6 +173,9 @@ test('a font survives a save and an open', async ({ editor }, testInfo) => {
 
   await editor.newProject();
   await editor.openFile(path);
+  // Match the pre-save viewport. The mobile File sheet leaves the text in
+  // the bottom band excluded from canvas pixel measurements.
+  await editor.closePanels();
 
   // The decode-on-open path: nothing is in the font cache when a project is
   // opened, so this is the load that has to land and then re-lay the text out.

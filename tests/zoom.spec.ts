@@ -124,12 +124,13 @@ test('the keys zoom, and are the field’s own while typing', async ({ editor, p
   await setup(editor);
   const fitted = Math.round((await editor.zoom()) * 100);
 
+  // Phaser publishes the zoom label on its next frame after each shortcut.
   await page.keyboard.press('Equal');
-  expect(await readPercent(page)).toBeGreaterThan(fitted);
+  await expect.poll(() => readPercent(page)).toBeGreaterThan(fitted);
   await page.keyboard.press('Digit0');
   await expect(percent(page)).toHaveText('100%');
   await page.keyboard.press('Minus');
-  expect(await readPercent(page)).toBeLessThan(100);
+  await expect.poll(() => readPercent(page)).toBeLessThan(100);
   await page.keyboard.press('Shift+Digit1');
   await expect(percent(page)).toHaveText(`${fitted}%`);
 
