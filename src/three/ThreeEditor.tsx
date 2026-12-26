@@ -3,12 +3,12 @@ import { DraftCheckpoint, emptyDraft } from '../io/autosave';
 import { downloadFile } from '../io/fileIO';
 import { offlineGame3D } from './export3D';
 import { AssetLibrary3D } from './AssetLibrary3D';
-import { Inspector3D } from './Inspector3D';
+import { Inspector3D, NumberField } from './Inspector3D';
 import { encodeGLB, ModelCache } from './modelCache';
 import type { LoadedModels } from './glb.js';
 import {
   kinds, labels, makeNode, MAX_ASSETS, MAX_FILE_BYTES, MAX_LIBRARY_BYTES, MAX_MODEL_BYTES, MAX_NODES,
-  modelByteLength, padRun3D, parseProject3D, playIssue, transformLimits,
+  gravityRange, modelByteLength, padRun3D, parseProject3D, physicsDemo3D, playIssue, transformLimits,
   type Asset3D, type Kind3D, type Node3D, type Project3D,
 } from './model';
 import { EditViewport3D, PlayViewport3D, type GizmoMode } from './Viewport3D';
@@ -128,10 +128,10 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
     setNotice('');
   }
 
-  function create() {
+  function create(project = padRun3D()) {
     if (current.current.project !== current.current.opened &&
         !window.confirm('Discard unsaved 3D changes and start a new 3D project?')) return;
-    replace(padRun3D());
+    replace(project);
   }
 
   useEffect(() => {
@@ -317,11 +317,11 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
     setFileStatus('Download requested · Check downloads');
   }
 
-  function exportGame() {
+  async function exportGame() {
     const snapshot = current.current.project;
     const name = `${fileBase()}.offline.html`;
     try {
-      downloadFile(offlineGame3D(snapshot), name, 'text/html');
+      downloadFile(await offlineGame3D(snapshot), name, 'text/html');
       setNotice(`Download requested for ${name}`);
     } catch {
       setNotice('Could not export the offline game. Try again.');
@@ -366,8 +366,8 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
                 <button type="button" className="btn btn--primary" disabled={!readyToPlay} onClick={() => setPlaying(true)}>Play</button>
                 <button type="button" className="btn" onClick={save}>Save project</button>
                 <button type="button" className="btn" onClick={open}>Open project</button>
-                <button type="button" className="btn" onClick={create}>New 3D project</button>
-                <button type="button" className="btn" disabled={!readyToPlay} onClick={exportGame}>Export offline HTML</button>
+                <button type="button" className="btn" onClick={() => create()}>New 3D project</button>
+                <button type="button" className="btn" disabled={!readyToPlay} onClick={() => void exportGame()}>Export offline HTML</button>
               </>}
         </div>
         <input ref={fileInput} type="file" hidden accept=".json,application/json" onChange={(event) => void openFile(event)} />
@@ -400,6 +400,24 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
                 }))} />
             : <section className="three-scene" aria-labelledby="three-scene-heading">
                 <h2 id="three-scene-heading">Scene</h2>
+                <div className="three-fields">
+                  <button type="button" className="btn" onClick={() => create(physicsDemo3D())}>New physics demo</button>
+                  <label className="three-color">
+                    Enable 3D physics
+                    <input type="checkbox" checked={project.gravityY !== undefined} onChange={(event) => {
+                      const enabled = event.target.checked;
+                      edit((base) => ({ ...base, gravityY: enabled ? -9.81 : undefined }));
+                    }} />
+                  </label>
+                  {project.gravityY !== undefined && (
+                    <label>
+                      Gravity Y
+                      <NumberField key={project.gravityY} label="Gravity Y" min={gravityRange[0]} max={gravityRange[1]}
+                        step={0.1} value={project.gravityY}
+                        onCommit={(gravityY) => edit((base) => ({ ...base, gravityY }))} />
+                    </label>
+                  )}
+                </div>
                 <div className="three-add">
                   {kinds.map((kind) => (
                     <button key={kind} type="button" className="btn" onClick={() => add(kind)}
@@ -439,7 +457,7 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
           {active && <EditViewport3D nodes={project.nodes} models={modelView.models} selected={selected} mode={gizmo}
             onSelect={setSelected} onTransform={updateNode} />}
         </main>
-        <Inspector3D node={node} hasAnotherPlayer={project.nodes.some((item) => item.id !== selected && item.role === 'player')}
+        <Inspector3D node={node} physics={project.gravityY !== undefined} hasAnotherPlayer={project.nodes.some((item) => item.id !== selected && item.role === 'player')}
           onDuplicate={node?.kind === 'model' && project.nodes.length < MAX_NODES ? () => duplicateModel(node) : undefined}
           onChange={(patch) => { if (node) updateNode(node.id, patch); }}
           onDelete={() => {
