@@ -142,6 +142,9 @@ test('textured GLB transforms, repeated instances, save and reopen, play and sta
   const reopened = await locateModel(page, canvas);
   expect(reopened.count).toBeCloseTo(twoModels.count, -1);
   expect((await saveProject(page)).project).toEqual(saved.project);
+  // On mobile the draft status can wrap and resize the game canvas. Compare
+  // the before/after Restart pixels after the reopen checkpoint has settled.
+  await expect(status(page).locator('.draft-status')).toContainText('Browser draft saved');
   await button(page, 'Play').click();
   const game = page.getByLabel('3D game viewport');
   await expect(game).toBeVisible();
