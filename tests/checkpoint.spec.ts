@@ -62,7 +62,12 @@ test('an actual Chromium quota failure preserves the previous sprite and archive
   try {
     const reopened = await EditorPage.open(fresh, false);
     await reopened.openFile({ name: saved.name, mimeType: 'application/zip', buffer: saved.archive });
-    await expect.poll(async () => (await reopened.findDrawn('#ff00ff')).count).toBeGreaterThan(100);
+    // File selection returns before the multi-megabyte ZIP is read and parsed.
+    // Wait for the document swap first, then for Phaser's independent decode.
+    await expect(fresh.locator('.save-status')).toContainText('File opened', { timeout: 45000 });
+    await expect.poll(async () => (await reopened.findDrawn('#ff00ff')).count, {
+      timeout: 30000,
+    }).toBeGreaterThan(100);
     const again = parseProjectArchive((await reopened.saveToFile()).archive);
     expect(again.assets.map(digest)).toEqual(archive.assets.map(digest));
     expect(again.scenes[0].children.at(-1)?.props).toMatchObject({ assetId: again.assets[2].id });
