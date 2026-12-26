@@ -4,7 +4,7 @@ import phaserRuntimeUrl from '../node_modules/phaser/dist/phaser.min.js?url';
 import phaserLicense from '../node_modules/phaser/LICENSE.md?raw';
 import type { Template } from './core/padRun';
 import { useEditorStore } from './core/store';
-import { clearDraft, loadDraft, scheduleDraftSave } from './io/autosave';
+import { BrowserDraft, emptyDraft } from './io/autosave';
 import { type FileHandle, ProjectParseError, downloadFile, encodeDataUrl, openProject, saveProject } from './io/fileIO';
 import {
   exportFileName,
@@ -50,22 +50,33 @@ export default function App() {
     window.setTimeout(() => setToast((current) => (current === message ? null : current)), 3200);
   }, []);
 
-  // Restore the autosaved draft on first load, so a killed tab isn't lost work.
-  useEffect(() => {
-    const draft = loadDraft();
-    // A recovered draft has no verified on-disk counterpart or file handle.
-    if (draft) useEditorStore.getState().loadProject(draft, null, true);
-  }, []);
+  const [draftStatus, setDraftStatus] = useState(emptyDraft);
+  const [draft] = useState(() => new BrowserDraft(setDraftStatus));
+  const [fileStatus, setFileStatus] = useState('No file attached');
 
-  // Keep the draft current. Subscribing outside React avoids re-rendering the
-  // whole app on every pointer-move during a drag.
-  useEffect(
-    () =>
-      useEditorStore.subscribe((state, previous) => {
-        if (state.project !== previous.project) scheduleDraftSave(state.project, notify);
-      }),
-    [notify],
-  );
+  useEffect(() => {
+    const recovered = draft.restore();
+    if (recovered) {
+      useEditorStore.getState().loadProject(recovered, null, true);
+      setFileStatus('Unsaved file changes');
+    }
+    const unsubscribe = useEditorStore.subscribe((state, previous) => {
+      if (state.project !== previous.project && state.dirty) {
+        setFileStatus('Unsaved file changes');
+        draft.schedule(state.project);
+      }
+    });
+    return () => {
+      unsubscribe();
+      draft.cancel();
+    };
+  }, [draft]);
+
+  const discardDraft = useCallback(() => {
+    if (draft.discard()) return true;
+    notify('Cannot clear the browser draft. Your current project was kept.');
+    return false;
+  }, [draft, notify]);
 
   // Browsers only honour this prompt when there is unsaved work and the user
   // has interacted with the page — exactly the case we care about.
@@ -92,9 +103,15 @@ export default function App() {
       try {
         useEditorStore.getState().showValidationIssues(validateProject(project));
         const result = await saveProject(project, forcePrompt ? null : destination.current);
-        if (result.saved) {
+        if (result.kind === 'download') {
+          // The browser can still cancel the transfer after the click.
+          destination.current = null;
+          setFileStatus('Download requested · Check downloads');
+          notify(`Download requested for ${result.fileName}. Check your downloads.`);
+        } else if (result.kind === 'written') {
           destination.current = result.handle;
           markSaved(result.fileName, project);
+          if (!useEditorStore.getState().dirty) setFileStatus('File saved');
           notify(useEditorStore.getState().dirty
             ? `Saved ${result.fileName}. Newer edits are still unsaved.`
             : `Saved ${result.fileName}`);
@@ -120,8 +137,11 @@ export default function App() {
         notify('The project changed while opening a file. Your edits were kept. Try Open again.');
         return;
       }
+      if (!discardDraft()) return;
       destination.current = result.handle;
       useEditorStore.getState().loadProject(result.project, result.fileName);
+      setFileStatus('File opened');
+      draft.schedule(result.project);
       fitView(gameRef.current);
       notify(`Opened ${result.fileName}`);
     } catch (error) {
@@ -133,7 +153,7 @@ export default function App() {
     } finally {
       fileBusy.current = false;
     }
-  }, [busy, notify]);
+  }, [busy, notify, discardDraft, draft]);
 
   const chooser = useRef<HTMLDialogElement>(null);
   const [creating, setCreating] = useState<'project' | 'scene' | null>(null);
@@ -161,9 +181,10 @@ export default function App() {
     ) {
       return;
     }
+    if (!discardDraft()) return;
     destination.current = null;
     useEditorStore.getState().resetProject(template);
-    clearDraft();
+    setFileStatus('No file attached');
     fitView(gameRef.current);
   };
 
@@ -434,7 +455,13 @@ export default function App() {
     <>
       <Layout
         isMobile={isMobile}
-        toolbar={<Toolbar compact={isMobile} actions={actions} />}
+        toolbar={<>
+          <Toolbar compact={isMobile} actions={actions} />
+          <div className="save-status" role="status" aria-atomic="true">
+            <span className={`draft-status is-${draftStatus.state}`}>{draftStatus.message}</span>
+            <span>{fileStatus}</span>
+          </div>
+        </>}
         viewport={
           <>
             <Viewport

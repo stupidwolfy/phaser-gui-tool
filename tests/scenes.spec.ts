@@ -51,7 +51,6 @@ test('a second scene is its own canvas, and switching back brings the first one 
 
 test('both scenes are saved, and the file reopens on the one it was left on', async ({
   editor,
-  page,
 }, testInfo) => {
   await editor.clearScene();
   await editor.addObject('Rectangle');
@@ -81,7 +80,6 @@ test('both scenes are saved, and the file reopens on the one it was left on', as
   const path = testInfo.outputPath('two-scenes.phaser.json');
   await fs.writeFile(path, saved.contents, 'utf8');
 
-  page.on('dialog', (dialog) => void dialog.accept());
   await editor.newProject();
   await editor.openFile(path);
   await editor.closePanels();

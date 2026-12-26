@@ -92,6 +92,8 @@ test('confirmed New detaches A before plain Save, cancelled New keeps A', async 
   await rename(page, 'First edited');
   await expect.poll(() => draft(page)).toContain('First edited');
   const beforeCancel = await draft(page);
+  await expect(page.locator('.draft-status')).toContainText('Browser draft saved');
+  await expect(unsaved(page)).toBeVisible();
   await button(page, 'New').click();
   await page.getByRole('radio', { name: /Platformer/ }).check();
   await button(page, 'Cancel').click();
@@ -101,6 +103,7 @@ test('confirmed New detaches A before plain Save, cancelled New keeps A', async 
   await blank(page);
   await expect(title(page)).toHaveValue('First edited');
   await save(page, 'unexpected');
+  await expect(page.locator('.save-status')).toContainText('File saved');
   const before = await disk(page);
   expect(before.saves).toBe(1);
   expect(nameIn(before.files.A)).toBe('First edited');

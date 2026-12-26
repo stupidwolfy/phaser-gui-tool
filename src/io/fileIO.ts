@@ -234,8 +234,9 @@ export function parseProjectArchive(bytes: Uint8Array): Project {
 }
 
 export type SaveResult =
-  | { saved: false }
-  | { saved: true; fileName: string; handle: FileHandle | null };
+  | { kind: 'cancelled' }
+  | { kind: 'download'; fileName: string }
+  | { kind: 'written'; fileName: string; handle: FileHandle };
 
 /**
  * Hands the browser a file to save. Exported because code export uses the same
@@ -283,10 +284,10 @@ export async function saveProject(
       const writable = await handle.createWritable();
       await writable.write(contents);
       await writable.close();
-      return { saved: true, fileName: handle.name, handle };
+      return { kind: 'written', fileName: handle.name, handle };
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
-        return { saved: false };
+        return { kind: 'cancelled' };
       }
       // A revoked permission or a handle gone stale shouldn't lose the user's
       // work — fall through to the download path rather than throwing.
@@ -294,7 +295,7 @@ export async function saveProject(
   }
 
   downloadFile(contents, fileName, 'application/zip');
-  return { saved: true, fileName, handle: null };
+  return { kind: 'download', fileName };
 }
 
 export class ProjectParseError extends Error {}

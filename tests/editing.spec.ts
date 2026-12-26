@@ -113,7 +113,6 @@ test('adds an object at the scene centre and draws it there', async ({ editor })
  */
 test('adds a particle emitter, draws its marker, and reopens it', async ({
   editor,
-  page,
 }, testInfo) => {
   await editor.clearScene();
   await editor.addObject('Particles');
@@ -159,7 +158,6 @@ test('adds a particle emitter, draws its marker, and reopens it', async ({
 
   const path = testInfo.outputPath('emitter.phaser.json');
   await fs.writeFile(path, saved.contents, 'utf8');
-  page.on('dialog', (dialog) => void dialog.accept());
   await editor.newProject();
   await editor.openFile(path);
   await editor.closePanels();
@@ -251,7 +249,7 @@ test('draw order is the list order, and Arrange changes it', async ({ editor }) 
   expect((await editor.findDrawn(MARKER)).count).toBeGreaterThan(100);
 });
 
-test('saves a file, starts over, and reopens it', async ({ editor, page }, testInfo) => {
+test('saves a file, starts over, and reopens it', async ({ editor }, testInfo) => {
   await editor.addObject('Rectangle');
   await editor.setField('Fill', MARKER);
   await editor.setField('Name', 'Marker');
@@ -270,8 +268,6 @@ test('saves a file, starts over, and reopens it', async ({ editor, page }, testI
   const path = testInfo.outputPath('saved.phaser.json');
   await fs.writeFile(path, saved.contents, 'utf8');
 
-  // Nothing is dirty after a save, so New goes through without a confirm.
-  page.on('dialog', (dialog) => void dialog.accept());
   await editor.newProject();
   await editor.closePanels();
   await expect(editor.treeItems()).toHaveCount(0);
@@ -285,7 +281,6 @@ test('saves a file, starts over, and reopens it', async ({ editor, page }, testI
 
 test('a group moves what is inside it, and survives a save', async ({
   editor,
-  page,
 }, testInfo) => {
   await editor.addObject('Rectangle');
   await editor.setField('Fill', MARKER);
@@ -345,7 +340,6 @@ test('a group moves what is inside it, and survives a save', async ({
 
   const path = testInfo.outputPath('grouped.phaser.json');
   await fs.writeFile(path, saved.contents, 'utf8');
-  page.on('dialog', (dialog) => void dialog.accept());
   await editor.newProject();
   await editor.openFile(path);
   await editor.closePanels();
