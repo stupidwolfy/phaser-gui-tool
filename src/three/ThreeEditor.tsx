@@ -52,6 +52,11 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
   const liveModels = useRef<ReturnType<ModelCache['acquire']> | null>(null);
   const retiredModels = useRef<(() => void)[]>([]);
   const [importing, setImporting] = useState(false);
+  const [generator, setGenerator] = useState<{
+    Dialog: typeof import('./generate/GenerateModelDialog').GenerateModelDialog;
+    epoch: number;
+  } | null>(null);
+  const generatorRequest = useRef(0);
   const title = useRef<HTMLHeadingElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const importInput = useRef<HTMLInputElement>(null);
@@ -113,6 +118,8 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
       return;
     }
     documentEpoch.current += 1;
+    generatorRequest.current += 1;
+    setGenerator(null);
     setPlaying(false);
     updateHistory(newHistory(next, !!fileName));
     setSelected(next.nodes.find((item) => item.role === 'player')?.id ?? next.nodes[0]?.id ?? null);
@@ -181,6 +188,39 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
     importInput.current?.click();
   }
 
+  async function addGLB(name: string, bytes: ArrayBuffer, epoch: number) {
+    if (bytes.byteLength > MAX_MODEL_BYTES) throw new Error('GLB files must be 8 MiB or smaller.');
+    if (epoch !== documentEpoch.current) throw new Error('The active 3D project changed.');
+    const asset = { id: crypto.randomUUID(), name, glb: encodeGLB(bytes) };
+    const validation = cache.acquire([asset]);
+    try {
+      const { error } = await validation.ready;
+      if (epoch !== documentEpoch.current) throw new Error('The active 3D project changed.');
+      if (error) throw new Error(error);
+      const { assets } = current.current.project;
+      if (assets.some((item) => item.glb === asset.glb)) throw new Error('This GLB is already in the Asset Library.');
+      if (assets.length >= MAX_ASSETS ||
+          assets.reduce((sum, item) => sum + modelByteLength(item.glb), bytes.byteLength) > MAX_LIBRARY_BYTES) {
+        throw new Error('The asset library holds up to 32 GLBs and 16 MiB of model bytes.');
+      }
+      edit((base) => ({ ...base, assets: [...base.assets, asset] }));
+      setNotice(`Imported ${asset.name} into the Asset Library.`);
+    } finally {
+      validation.release();
+    }
+  }
+
+  async function openGenerator() {
+    const request = ++generatorRequest.current;
+    const epoch = documentEpoch.current;
+    try {
+      const { GenerateModelDialog: Dialog } = await import('./generate/GenerateModelDialog');
+      if (request === generatorRequest.current) setGenerator({ Dialog, epoch });
+    } catch {
+      if (request === generatorRequest.current) setNotice('Could not load the local 3D generator.');
+    }
+  }
+
   async function importGLB(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -191,30 +231,8 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
     try {
       if (!/\.glb$/i.test(file.name)) throw new Error('Choose a .glb model.');
       if (file.size > MAX_MODEL_BYTES) throw new Error('GLB files must be 8 MiB or smaller.');
-      const asset = {
-        id: crypto.randomUUID(),
-        name: file.name.replace(/\.glb$/i, '').trim().slice(0, 100) || 'Model',
-        glb: encodeGLB(await file.arrayBuffer()),
-      };
-      if (epoch !== documentEpoch.current) return;
-      const validation = cache.acquire([asset]);
-      try {
-        const { error } = await validation.ready;
-        if (epoch !== documentEpoch.current) return;
-        if (error) throw new Error(error);
-        const { assets } = current.current.project;
-        if (assets.some((item) => item.glb === asset.glb)) {
-          setNotice('This GLB is already in the Asset Library.');
-          return;
-        }
-        if (assets.length >= MAX_ASSETS || assets.reduce((sum, item) => sum + modelByteLength(item.glb), file.size) > MAX_LIBRARY_BYTES) {
-          throw new Error('The asset library holds up to 32 GLBs and 16 MiB of model bytes.');
-        }
-        edit((base) => ({ ...base, assets: [...base.assets, asset] }));
-        setNotice(`Imported ${asset.name} into the Asset Library.`);
-      } finally {
-        validation.release();
-      }
+      const name = file.name.replace(/\.glb$/i, '').trim().slice(0, 100) || 'Model';
+      await addGLB(name, await file.arrayBuffer(), epoch);
     } catch (error) {
       if (epoch === documentEpoch.current) {
         setNotice(error instanceof Error ? error.message : 'Could not import the GLB.');
@@ -311,13 +329,15 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
   }
 
   function back() {
+    generatorRequest.current += 1;
+    setGenerator(null);
     setPlaying(false);
     onBack();
   }
 
   return (
     <div className="three-editor" hidden={!active} onKeyDown={(event) => {
-      if (playing || (!event.ctrlKey && !event.metaKey)) return;
+      if (playing || generator || (!event.ctrlKey && !event.metaKey)) return;
       const key = event.key.toLowerCase();
       if (key === 's') { event.preventDefault(); save(); }
       if (key === 'z' && !(event.target instanceof HTMLInputElement)) {
@@ -374,7 +394,7 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
           </div>
           {panel === 'assets'
             ? <AssetLibrary3D assets={project.assets} nodes={project.nodes} models={modelView.models} importing={importing}
-                onImport={pickGLB} onPlace={placeModel}
+                onImport={pickGLB} onGenerate={() => void openGenerator()} onPlace={placeModel}
                 onRemove={(asset) => edit((base) => ({
                   ...base, assets: base.assets.filter((item) => item.id !== asset.id),
                 }))} />
@@ -429,6 +449,10 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
           }} />
       </div>
       {active && playing && <PlayViewport3D project={project} models={modelView.models} />}
+      {active && generator && <generator.Dialog
+        onClose={() => setGenerator(null)}
+        onAdd={(name, bytes) => addGLB(name, bytes, generator.epoch)}
+      />}
     </div>
   );
 }

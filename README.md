@@ -54,6 +54,12 @@ resources, skins, animation and formats requiring separate decoders such as Drac
 Meshopt and KTX2 are unsupported. Save large projects to a file. When browser storage
 fills, the current edits stay in memory and the last successful draft stays available.
 
+**Assets → Generate 3D Asset** can reconstruct a colored mesh from a transparent
+PNG cutout on a hardware WebGPU adapter. The first run asks before downloading
+484.8 MB of model files. Generation runs locally in a worker and the browser
+caches the files for later runs. Review the preview, choose **Add to Asset
+Library**, then use **Place**. [Model sources and verification](docs/TRIPOSR.md).
+
 ## What it does
 
 - Place rectangles, ellipses, text, images, stretchable panels and tiled backgrounds in a

@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "fflate": "^0.8.3",
+    "onnxruntime-web": "1.31.1",
     "phaser": "^4.2.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
@@ -29,6 +30,7 @@
     "@types/react-dom": "^19.2.0",
     "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.1.1",
+    "@webgpu/types": "0.1.74",
     "typescript": "^5.9.3",
     "vite": "^8.2.2"
   }
