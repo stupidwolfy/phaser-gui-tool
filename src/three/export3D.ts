@@ -1,0 +1,60 @@
+import rendererSource from '../../node_modules/three/build/three.module.js?raw';
+import license from '../../node_modules/three/LICENSE?raw';
+import runtimeSource from './runtime.js?raw';
+import style from './game.css?raw';
+import type { Project3D } from './model';
+
+// Load with the 3D editor so exporting needs no requests after the editor opens.
+const { default: coreSource } = await import('../../node_modules/three/build/three.core.js?raw');
+
+// Raw JSON strings inside a script must never give the HTML parser a closing tag.
+function embed(value: unknown) {
+  return JSON.stringify(value).replaceAll('<', '\\u003c');
+}
+
+export function offlineGame3D(project: Project3D) {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Three.js Game</title>
+  <link rel="icon" href="data:,">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background: #101a2b; color: white; font: 16px system-ui, sans-serif; }
+    main { position: relative; height: 100vh; height: 100dvh; }
+    p { margin: 0; padding: 20px; }
+    ${style}
+  </style>
+</head>
+<body>
+  <main aria-label="3D game"></main>
+  <script type="module">
+    const project = ${embed(project)};
+    document.title = project.name || 'Three.js Game';
+    const host = document.querySelector('main');
+    const urls = [];
+    const moduleUrl = (source) => {
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      urls.push(url);
+      return url;
+    };
+    try {
+      const core = moduleUrl(${embed(`/*!\n${license}\n*/\n${coreSource}`)});
+      const renderer = moduleUrl(${embed(rendererSource)}.replaceAll('./three.core.js', core));
+      const runtime = moduleUrl(${embed(runtimeSource)}.replace("'three'", JSON.stringify(renderer)));
+      const { mountGame } = await import(runtime);
+      mountGame(host, project);
+    } catch (error) {
+      const message = document.createElement('p');
+      message.setAttribute('role', 'alert');
+      message.textContent = error instanceof Error ? error.message : 'Could not start the 3D game.';
+      host.append(message);
+    } finally {
+      for (const url of urls) URL.revokeObjectURL(url);
+    }
+  </script>
+</body>
+</html>`;
+}

@@ -1,0 +1,139 @@
+.three-editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #101722;
+  --three-line: #304055;
+  --three-panel: #192230;
+  --three-muted: #b0c1d3;
+}
+
+.three-editor[hidden], .three-workspace[hidden] { display: none; }
+
+.three-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--three-line);
+  background: var(--three-panel);
+}
+
+.three-heading, .three-actions, .three-view-tools, .three-view-tools > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.three-heading { gap: 12px; }
+.three-heading h1 { margin: 0; font-size: 18px; }
+.three-project-name { display: grid; gap: 2px; min-width: 0; font-size: 12px; color: var(--three-muted); }
+.three-project-name input { width: min(200px, 100%); }
+.three-actions { margin-left: auto; }
+
+.three-editor :is(input:not([type="file"]), select) {
+  min-height: 40px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--three-line);
+  border-radius: 6px;
+  background: #111925;
+  color: var(--text);
+}
+
+.three-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 15px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--three-line);
+  color: var(--three-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.three-workspace {
+  display: grid;
+  grid-template-columns: minmax(200px, 238px) minmax(0, 1fr) minmax(230px, 290px);
+  flex: 1;
+  min-height: 0;
+}
+
+.three-panel {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  background: var(--three-panel);
+}
+
+.three-panel h2 { margin: 0 0 12px; font-size: 15px; }
+.three-tree { border-right: 1px solid var(--three-line); }
+.three-inspector { border-left: 1px solid var(--three-line); }
+.three-add { display: flex; flex-wrap: wrap; gap: 4px; }
+.three-add .btn { font-size: 12px; }
+.three-tree ul { display: grid; gap: 4px; padding: 0; list-style: none; }
+.three-tree li { min-width: 0; }
+
+.three-tree li button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: #151d29;
+  text-align: left;
+  cursor: pointer;
+}
+
+.three-tree li span { overflow-wrap: anywhere; }
+.three-tree small { color: var(--three-muted); text-transform: capitalize; }
+.three-editor button[aria-pressed="true"] { border-color: #5ca8e2; background: #233d57; color: #fff; }
+.three-tree button:hover { border-color: #5ca8e2; }
+
+.three-viewport-column { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.three-view-tools { justify-content: space-between; padding: 6px 8px; border-bottom: 1px solid var(--three-line); }
+.three-view { position: relative; flex: 1; min-height: 0; min-width: 0; background: #101a2b; }
+.three-surface { position: absolute; inset: 0; }
+.three-fit { position: absolute; right: 10px; bottom: 10px; }
+.three-view-error { position: relative; margin: 12px; padding: 8px; background: var(--three-panel); }
+
+.three-fields, .three-fields > label { display: grid; gap: 8px; }
+.three-fields > label, .three-vector { margin: 0; color: var(--three-muted); font-size: 12px; }
+.three-node-type { margin: 0 0 4px; color: #9bd5ff; }
+.three-vector { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; border: 0; padding: 2px 0; }
+.three-vector label { display: grid; gap: 3px; }
+.three-fields .three-color { align-items: center; grid-template-columns: 1fr auto; }
+.three-remove { justify-self: start; color: #ffc0bd; }
+.three-tabs { display: none; }
+
+@media (max-width: 850px) {
+  .three-top { gap: 5px 12px; padding: 5px 8px; }
+  .three-heading { flex: 1 1 156px; }
+  .three-heading h1 { font-size: 16px; }
+  .three-project-name { flex: 1 1 100px; }
+  .three-project-name input { width: 100%; }
+  .three-actions { margin-left: 0; }
+  .three-top .btn, .three-view-tools .btn { padding-inline: 8px; font-size: 12px; }
+  .three-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(200px, 1.4fr) auto minmax(115px, 1fr);
+    overflow: auto;
+  }
+  .three-viewport-column { grid-row: 1; }
+  .three-tabs {
+    display: flex;
+    grid-row: 2;
+    gap: 6px;
+    padding: 4px 8px;
+    border-top: 1px solid var(--three-line);
+  }
+  .three-panel { grid-row: 3; border: 0; }
+  .three-workspace[data-panel="scene"] .three-inspector,
+  .three-workspace[data-panel="inspect"] .three-tree { display: none; }
+}

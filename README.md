@@ -22,6 +22,25 @@ Adding a scene keeps your project settings and gives each example its own variab
 Restart only resets that example's values. Undo removes the scene and its variables
 together. If you selected a specific Start scene, Play still starts there.
 
+## Experimental Three.js editor
+
+Run `npm ci` and `npm run dev -- --host 127.0.0.1`, then open
+<http://127.0.0.1:5173/phaser-gui-tool/> in a browser with WebGL 2. Choose **New → 3D · Pad Run (Three.js)**.
+Select an object in **Scene** or in the viewport. Use **Inspector** or the **Move**, **Rotate**
+and **Scale** handles to edit it. Drag in **Orbit** to look around. Scroll or pinch to zoom.
+
+Use **Play** to collect the five pickups with WASD, the arrow keys, or the on-screen pad.
+Use **Restart** to retry and **Stop** to edit again. Set a mesh's **Gameplay role** to
+**Player**, **Wall** or **Collectible** to change the game. The player moves along the
+ground plane and walls block it using axis-aligned bounds.
+
+**Save project** downloads a `.scene3d.json` file that **Open project** can reopen.
+**Export offline HTML** downloads a game you can open directly from disk.
+Use **Back to 2D** to return to Phaser and **New → Open or resume 3D editor** to come back.
+Each editor has its own browser draft and undo history. This prototype covers a single
+scene of primitives with one game camera. Model imports, gravity and rigid-body simulation
+are deferred.
+
 ## What it does
 
 - Place rectangles, ellipses, text, images, stretchable panels and tiled backgrounds in a

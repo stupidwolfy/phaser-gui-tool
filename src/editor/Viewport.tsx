@@ -29,6 +29,7 @@ export function Viewport({ onReady }: { onReady?: (game: Phaser.Game) => void })
     // its own reuses a cached parent size and leaves the canvas one resize
     // behind, so re-measure the parent first.
     const observer = new ResizeObserver(() => {
+      if (!container.clientWidth || !container.clientHeight) return;
       game.scale.getParentBounds();
       game.scale.refresh();
     });
