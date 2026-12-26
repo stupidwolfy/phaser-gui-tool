@@ -1,5 +1,9 @@
 import rendererSource from '../../node_modules/three/build/three.module.js?raw';
 import license from '../../node_modules/three/LICENSE?raw';
+import loaderSource from '../../node_modules/three/examples/jsm/loaders/GLTFLoader.js?raw';
+import geometrySource from '../../node_modules/three/examples/jsm/utils/BufferGeometryUtils.js?raw';
+import skeletonSource from '../../node_modules/three/examples/jsm/utils/SkeletonUtils.js?raw';
+import glbSource from './glb.js?raw';
 import runtimeSource from './runtime.js?raw';
 import style from './game.css?raw';
 import type { Project3D } from './model';
@@ -13,6 +17,18 @@ function embed(value: unknown) {
 }
 
 export function offlineGame3D(project: Project3D) {
+  const placedAssets = new Set(project.nodes.map((node) => node.assetId));
+  const game = { ...project, assets: project.assets.filter((asset) => placedAssets.has(asset.id)) };
+  const loadModels = game.assets.length ? `
+      const geometry = moduleUrl(withThree(${embed(geometrySource)}));
+      const skeleton = moduleUrl(withThree(${embed(skeletonSource)}));
+      const loader = moduleUrl(withThree(${embed(loaderSource)})
+        .replace("'../utils/BufferGeometryUtils.js'", JSON.stringify(geometry))
+        .replace("'../utils/SkeletonUtils.js'", JSON.stringify(skeleton)));
+      const glb = moduleUrl(withThree(${embed(glbSource)})
+        .replace("'three/addons/loaders/GLTFLoader.js'", JSON.stringify(loader)));
+      const { loadAssetModel } = await import(glb);
+      for (const asset of project.assets) models.set(asset.id, await loadAssetModel(asset));` : '';
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -31,10 +47,11 @@ export function offlineGame3D(project: Project3D) {
 <body>
   <main aria-label="3D game"></main>
   <script type="module">
-    const project = ${embed(project)};
+    const project = ${embed(game)};
     document.title = project.name || 'Three.js Game';
     const host = document.querySelector('main');
     const urls = [];
+    const models = new Map();
     const moduleUrl = (source) => {
       const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
       urls.push(url);
@@ -43,10 +60,13 @@ export function offlineGame3D(project: Project3D) {
     try {
       const core = moduleUrl(${embed(`/*!\n${license}\n*/\n${coreSource}`)});
       const renderer = moduleUrl(${embed(rendererSource)}.replaceAll('./three.core.js', core));
-      const runtime = moduleUrl(${embed(runtimeSource)}.replace("'three'", JSON.stringify(renderer)));
+      const withThree = (source) => source.replace("'three'", JSON.stringify(renderer));
+      const runtime = moduleUrl(withThree(${embed(runtimeSource)}));
+      ${loadModels}
       const { mountGame } = await import(runtime);
-      mountGame(host, project);
+      mountGame(host, project, models);
     } catch (error) {
+      for (const model of models.values()) model.dispose();
       const message = document.createElement('p');
       message.setAttribute('role', 'alert');
       message.textContent = error instanceof Error ? error.message : 'Could not start the 3D game.';

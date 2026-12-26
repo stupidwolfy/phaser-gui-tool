@@ -38,8 +38,21 @@ ground plane and walls block it using axis-aligned bounds.
 **Export offline HTML** downloads a game you can open directly from disk.
 Use **Back to 2D** to return to Phaser and **New → Open or resume 3D editor** to come back.
 Each editor has its own browser draft and undo history. This prototype covers a single
-scene of primitives with one game camera. Model imports, gravity and rigid-body simulation
-are deferred.
+scene with one game camera. Gravity and rigid-body simulation are deferred.
+
+In **Assets**, choose **Import GLB**, then **Place** to add a model to the scene.
+Each placed model is one editable object with its original internal transforms.
+Use **Duplicate model** in the inspector or place the same asset again to reuse its
+geometry and materials. An asset can be removed after its last instance is deleted.
+The project keeps the original GLB bytes once per asset, including unused library
+entries. Offline HTML carries the models placed in the scene. Version 1 projects
+open with an empty library and save as version 2.
+
+Import static glTF 2.0 triangle meshes with embedded PNG or JPEG textures. The library
+holds up to 32 models, 8 MiB per GLB and 16 MiB of source bytes in total. External
+resources, skins, animation and formats requiring separate decoders such as Draco,
+Meshopt and KTX2 are unsupported. Save large projects to a file. When browser storage
+fills, the current edits stay in memory and the last successful draft stays available.
 
 ## What it does
 

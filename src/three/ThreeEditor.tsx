@@ -2,16 +2,21 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { DraftCheckpoint, emptyDraft } from '../io/autosave';
 import { downloadFile } from '../io/fileIO';
 import { offlineGame3D } from './export3D';
+import { AssetLibrary3D } from './AssetLibrary3D';
 import { Inspector3D } from './Inspector3D';
+import { encodeGLB, ModelCache } from './modelCache';
+import type { LoadedModels } from './glb.js';
 import {
-  kinds, labels, makeNode, MAX_FILE_BYTES, MAX_NODES, padRun3D, parseProject3D, playIssue,
-  type Kind3D, type Node3D, type Project3D,
+  kinds, labels, makeNode, MAX_ASSETS, MAX_FILE_BYTES, MAX_LIBRARY_BYTES, MAX_MODEL_BYTES, MAX_NODES,
+  modelByteLength, padRun3D, parseProject3D, playIssue, transformLimits,
+  type Asset3D, type Kind3D, type Node3D, type Project3D,
 } from './model';
 import { EditViewport3D, PlayViewport3D, type GizmoMode } from './Viewport3D';
 import './game.css';
 import './editor.css';
 
 const draftKey = 'phaser-gui-tool:three:draft:v1';
+const emptyModels: LoadedModels = new Map();
 const gizmos: [GizmoMode, string][] = [
   ['orbit', 'Orbit'], ['translate', 'Move'], ['rotate', 'Rotate'], ['scale', 'Scale'],
 ];
@@ -41,9 +46,17 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
   const [selected, setSelected] = useState<string | null>('runner');
   const [gizmo, setGizmo] = useState<GizmoMode>('orbit');
   const [playing, setPlaying] = useState(false);
-  const [panel, setPanel] = useState<'scene' | 'inspect'>('scene');
+  const [panel, setPanel] = useState<'scene' | 'assets' | 'inspect'>('scene');
+  const [cache] = useState(() => new ModelCache());
+  const [modelView, setModelView] = useState({ models: emptyModels, error: '', pending: false });
+  const liveModels = useRef<ReturnType<ModelCache['acquire']> | null>(null);
+  const retiredModels = useRef<(() => void)[]>([]);
+  const [importing, setImporting] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const importInput = useRef<HTMLInputElement>(null);
+  const importEpoch = useRef(0);
+  const documentEpoch = useRef(0);
   const opening = useRef<{ baseline: Project3D } | null>(null);
   const requestSeen = useRef(0);
 
@@ -51,12 +64,28 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
   const node = project.nodes.find((item) => item.id === selected);
   const hasCamera = project.nodes.some((item) => item.kind === 'camera');
   const issue = playIssue(project);
+  const readyToPlay = !issue && !modelView.pending && !modelView.error && !importing;
 
   function updateHistory(next: History, checkpoint = true) {
+    if (next.project.assets !== current.current.project.assets) {
+      const previous = liveModels.current;
+      if (previous) retiredModels.current.push(previous.release);
+      const lease = next.project.assets.length ? cache.acquire(next.project.assets) : null;
+      liveModels.current = lease;
+      setModelView({ models: emptyModels, error: '', pending: !!lease });
+      if (lease) void lease.ready.then((result) => {
+        if (liveModels.current === lease) setModelView({ ...result, pending: false });
+      });
+    }
     current.current = next;
     setHistory(next);
     if (checkpoint) draft.schedule(next.project);
   }
+
+  useEffect(() => {
+    // The viewport has taken the new model set before releasing retired meshes.
+    for (const release of retiredModels.current.splice(0)) release();
+  }, [modelView]);
 
   useEffect(() => {
     const recovered = draft.restore();
@@ -72,6 +101,9 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
     return () => {
       window.removeEventListener('beforeunload', beforeUnload);
       draft.cancel();
+      liveModels.current?.release();
+      liveModels.current = null;
+      for (const release of retiredModels.current.splice(0)) release();
     };
   }, [draft]);
 
@@ -80,6 +112,8 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
       setNotice('Cannot clear the browser draft. Your current 3D project was kept.');
       return;
     }
+    documentEpoch.current += 1;
+    setPlaying(false);
     updateHistory(newHistory(next, !!fileName));
     setSelected(next.nodes.find((item) => item.role === 'player')?.id ?? next.nodes[0]?.id ?? null);
     setGizmo('orbit');
@@ -142,6 +176,79 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
     setSelected(item.id);
   }
 
+  function pickGLB() {
+    importEpoch.current = documentEpoch.current;
+    importInput.current?.click();
+  }
+
+  async function importGLB(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || importing) return;
+    const epoch = importEpoch.current;
+    setImporting(true);
+    setNotice('');
+    try {
+      if (!/\.glb$/i.test(file.name)) throw new Error('Choose a .glb model.');
+      if (file.size > MAX_MODEL_BYTES) throw new Error('GLB files must be 8 MiB or smaller.');
+      const asset = {
+        id: crypto.randomUUID(),
+        name: file.name.replace(/\.glb$/i, '').trim().slice(0, 100) || 'Model',
+        glb: encodeGLB(await file.arrayBuffer()),
+      };
+      if (epoch !== documentEpoch.current) return;
+      const validation = cache.acquire([asset]);
+      try {
+        const { error } = await validation.ready;
+        if (epoch !== documentEpoch.current) return;
+        if (error) throw new Error(error);
+        const { assets } = current.current.project;
+        if (assets.some((item) => item.glb === asset.glb)) {
+          setNotice('This GLB is already in the Asset Library.');
+          return;
+        }
+        if (assets.length >= MAX_ASSETS || assets.reduce((sum, item) => sum + modelByteLength(item.glb), file.size) > MAX_LIBRARY_BYTES) {
+          throw new Error('The asset library holds up to 32 GLBs and 16 MiB of model bytes.');
+        }
+        edit((base) => ({ ...base, assets: [...base.assets, asset] }));
+        setNotice(`Imported ${asset.name} into the Asset Library.`);
+      } finally {
+        validation.release();
+      }
+    } catch (error) {
+      if (epoch === documentEpoch.current) {
+        setNotice(error instanceof Error ? error.message : 'Could not import the GLB.');
+      }
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  function placeModel(asset: Asset3D) {
+    const item = {
+      ...makeNode('model', crypto.randomUUID()),
+      name: asset.name,
+      assetId: asset.id,
+      position: [0, 0, 0] as Node3D['position'],
+    };
+    edit((base) => ({ ...base, nodes: [...base.nodes, item] }));
+    setSelected(item.id);
+    setPanel('scene');
+  }
+
+  function duplicateModel(source: Node3D) {
+    const [x, y, z] = source.position;
+    const item: Node3D = {
+      ...source,
+      id: crypto.randomUUID(),
+      name: `${source.name.slice(0, 95)} copy`,
+      role: source.role === 'player' ? 'decoration' : source.role,
+      position: [Math.min(x + 0.5, transformLimits.position[1]), y, z],
+    };
+    edit((base) => ({ ...base, nodes: [...base.nodes, item] }));
+    setSelected(item.id);
+  }
+
   function open() {
     opening.current = { baseline: current.current.project };
     fileInput.current?.click();
@@ -153,16 +260,28 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
     const operation = opening.current;
     if (!file || !operation) return;
     const { baseline } = operation;
+    setNotice(`Checking ${file.name}…`);
     try {
       if (file.size > MAX_FILE_BYTES) throw new Error('This file is too large for a 3D project.');
       const next = parseProject3D(await file.text());
       if (operation !== opening.current) return;
-      if (current.current.project !== baseline) {
-        setNotice('The project changed while opening the file. Your edits were kept.');
-        return;
+      const validation = cache.acquire(next.assets);
+      try {
+        const { error } = await validation.ready;
+        if (operation !== opening.current) return;
+        if (current.current.project !== baseline) {
+          setNotice('The project changed while opening the file. Your edits were kept.');
+          return;
+        }
+        if (error) throw new Error(error);
+        if (baseline !== current.current.opened && !window.confirm('Discard unsaved 3D changes and open this project?')) {
+          setNotice('');
+          return;
+        }
+        replace(next, file.name);
+      } finally {
+        validation.release();
       }
-      if (baseline !== current.current.opened && !window.confirm('Discard unsaved 3D changes and open this project?')) return;
-      replace(next, file.name);
     } catch (error) {
       if (operation !== opening.current) return;
       setNotice(error instanceof Error && !(error instanceof SyntaxError) ? error.message : 'Could not read this 3D project.');
@@ -224,47 +343,63 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
           {playing
             ? <button type="button" className="btn btn--primary" onClick={() => setPlaying(false)}>Stop</button>
             : <>
-                <button type="button" className="btn btn--primary" disabled={!!issue} onClick={() => setPlaying(true)}>Play</button>
+                <button type="button" className="btn btn--primary" disabled={!readyToPlay} onClick={() => setPlaying(true)}>Play</button>
                 <button type="button" className="btn" onClick={save}>Save project</button>
                 <button type="button" className="btn" onClick={open}>Open project</button>
                 <button type="button" className="btn" onClick={create}>New 3D project</button>
-                <button type="button" className="btn" disabled={!!issue} onClick={exportGame}>Export offline HTML</button>
+                <button type="button" className="btn" disabled={!readyToPlay} onClick={exportGame}>Export offline HTML</button>
               </>}
         </div>
         <input ref={fileInput} type="file" hidden accept=".json,application/json" onChange={(event) => void openFile(event)} />
+        <input ref={importInput} type="file" hidden accept=".glb,model/gltf-binary" onChange={(event) => void importGLB(event)} />
       </header>
       <div className="three-status" role="status">
         <span className={`draft-status is-${draftStatus.state}`}>{draftStatus.message}</span>
         <span>{fileStatus}</span>
         {(notice || issue) && <span>{notice || issue}</span>}
+        {importing && <span>Checking GLB…</span>}
+        {modelView.pending && <span>Loading models…</span>}
+        {modelView.error && <span>{modelView.error}</span>}
       </div>
       <div className="three-workspace" data-panel={panel} hidden={playing}>
         <div className="three-tabs" aria-label="Editor panels">
           <button type="button" className="btn" aria-pressed={panel === 'scene'} onClick={() => setPanel('scene')}>Scene</button>
+          <button type="button" className="btn" aria-pressed={panel === 'assets'} onClick={() => setPanel('assets')}>Assets</button>
           <button type="button" className="btn" aria-pressed={panel === 'inspect'} onClick={() => setPanel('inspect')}>Inspector</button>
         </div>
-        <section className="three-panel three-tree" aria-labelledby="three-scene-heading">
-          <h2 id="three-scene-heading">Scene</h2>
-          <div className="three-add">
-            {kinds.map((kind) => (
-              <button key={kind} type="button" className="btn" onClick={() => add(kind)}
-                disabled={project.nodes.length >= MAX_NODES || (kind === 'camera' && hasCamera)}>
-                Add {labels[kind].toLowerCase()}
-              </button>
-            ))}
+        <aside className="three-panel three-tree">
+          <div className="three-desktop-tabs three-add" aria-label="Scene and assets">
+            <button type="button" className="btn" aria-pressed={panel !== 'assets'} onClick={() => setPanel('scene')}>Scene</button>
+            <button type="button" className="btn" aria-pressed={panel === 'assets'} onClick={() => setPanel('assets')}>Assets</button>
           </div>
-          <ul aria-label="Scene objects">
-            {project.nodes.map((item) => (
-              <li key={item.id}>
-                <button type="button" aria-pressed={item.id === selected}
-                  onClick={() => setSelected(item.id)}>
-                  <span>{item.name || labels[item.kind]}</span>
-                  <small>{item.role === 'decoration' ? labels[item.kind] : item.role}</small>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
+          {panel === 'assets'
+            ? <AssetLibrary3D assets={project.assets} nodes={project.nodes} models={modelView.models} importing={importing}
+                onImport={pickGLB} onPlace={placeModel}
+                onRemove={(asset) => edit((base) => ({
+                  ...base, assets: base.assets.filter((item) => item.id !== asset.id),
+                }))} />
+            : <section className="three-scene" aria-labelledby="three-scene-heading">
+                <h2 id="three-scene-heading">Scene</h2>
+                <div className="three-add">
+                  {kinds.map((kind) => (
+                    <button key={kind} type="button" className="btn" onClick={() => add(kind)}
+                      disabled={project.nodes.length >= MAX_NODES || (kind === 'camera' && hasCamera)}>
+                      Add {labels[kind].toLowerCase()}
+                    </button>
+                  ))}
+                </div>
+                <ul aria-label="Scene objects">
+                  {project.nodes.map((item) => (
+                    <li key={item.id}>
+                      <button type="button" aria-pressed={item.id === selected} onClick={() => setSelected(item.id)}>
+                        <span>{item.name || labels[item.kind]}</span>
+                        <small>{item.role === 'decoration' ? labels[item.kind] : item.role}</small>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>}
+        </aside>
         <main className="three-viewport-column">
           <div className="three-view-tools">
             <div role="group" aria-label="Transform tools">
@@ -281,10 +416,11 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
               <button type="button" className="btn" disabled={!future.length} onClick={() => moveHistory('redo')}>Redo</button>
             </div>
           </div>
-          {active && <EditViewport3D nodes={project.nodes} selected={selected} mode={gizmo}
+          {active && <EditViewport3D nodes={project.nodes} models={modelView.models} selected={selected} mode={gizmo}
             onSelect={setSelected} onTransform={updateNode} />}
         </main>
         <Inspector3D node={node} hasAnotherPlayer={project.nodes.some((item) => item.id !== selected && item.role === 'player')}
+          onDuplicate={node?.kind === 'model' && project.nodes.length < MAX_NODES ? () => duplicateModel(node) : undefined}
           onChange={(patch) => { if (node) updateNode(node.id, patch); }}
           onDelete={() => {
             edit((base) => ({ ...base, nodes: base.nodes.filter((item) => item.id !== selected) }));
@@ -292,7 +428,7 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
             setGizmo('orbit');
           }} />
       </div>
-      {active && playing && <PlayViewport3D project={project} />}
+      {active && playing && <PlayViewport3D project={project} models={modelView.models} />}
     </div>
   );
 }

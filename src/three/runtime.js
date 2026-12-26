@@ -46,7 +46,7 @@ export function createStage(host, editable = false) {
     for (const resource of resources.splice(0)) resource.dispose();
   }
 
-  function setNodes(nodes) {
+  function setNodes(nodes, models) {
     clear();
     let hasShadowLight = false;
     for (const node of nodes) {
@@ -86,6 +86,18 @@ export function createStage(host, editable = false) {
           object.add(marker);
           resources.push(marker.geometry, marker.material);
         }
+      } else if (node.kind === 'model') {
+        const model = models?.get(node.assetId);
+        if (!model) continue;
+        object = new THREE.Group();
+        const instance = model.scene.clone();
+        instance.traverse((child) => {
+          if (child.isMesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+        object.add(instance);
       } else {
         const geometry = node.kind === 'sphere'
           ? new THREE.SphereGeometry(0.5, 24, 16)
@@ -159,9 +171,9 @@ function allowedStep(box, walls, axis, distance) {
   return step;
 }
 
-export function mountGame(host, project) {
+export function mountGame(host, project, models) {
   const stage = createStage(host);
-  stage.setNodes(project.nodes);
+  stage.setNodes(project.nodes, models);
   const player = stage.objects.get(project.nodes.find((node) => node.role === 'player').id);
   const spawn = player.position.clone();
   const bounds = (object) => new THREE.Box3().setFromObject(object);

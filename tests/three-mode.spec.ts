@@ -105,7 +105,7 @@ test('3D edits, undo, project download, reopen and separate drafts', async ({ pa
   page.on('dialog', accept);
   try {
     await selectFile(page, 'wrong.json', Buffer.from(archive.contents));
-    await expect(status(page)).toContainText('Choose a version 1 Three.js project');
+    await expect(status(page)).toContainText('Choose a Three.js project (.scene3d.json) with version 1 or 2.');
     const chooser = page.waitForEvent('filechooser');
     await three(page).getByRole('button', { name: 'Open project', exact: true }).click();
     await (await chooser).setFiles(file);
@@ -133,14 +133,15 @@ test('3D play collects, restarts and respects authored walls; exported file play
   await expect(score(page)).toHaveText('Score 0 / 5');
   await three(page).getByRole('button', { name: 'Stop' }).click();
 
-  const blocked = padRun3D();
+  const { assets: unusedAssets, ...blocked } = padRun3D();
+  expect(unusedAssets).toEqual([]);
   const barrier = blocked.nodes.find((node) => node.id === 'barrier')!;
   barrier.position = [-4.5, 0.55, 0.6];
   barrier.scale = [2, 1.1, 0.3];
   const accept = (dialog: import('@playwright/test').Dialog) => void dialog.accept();
   page.on('dialog', accept);
   try {
-    await selectFile(page, 'blocked.scene3d.json', Buffer.from(JSON.stringify(blocked)));
+    await selectFile(page, 'blocked.scene3d.json', Buffer.from(JSON.stringify({ ...blocked, version: 1 })));
     await expect(status(page)).toContainText('Opened blocked.scene3d.json');
   } finally {
     page.off('dialog', accept);

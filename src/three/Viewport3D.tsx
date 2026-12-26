@@ -5,12 +5,14 @@ import { TransformControls, type TransformControlsMode } from 'three/addons/cont
 import { transformLimits, type Node3D, type Vector3D } from './model';
 import { createStage, mountGame } from './runtime.js';
 import type { Project3D } from './model';
+import type { LoadedModels } from './glb.js';
 
 type Transform = Pick<Node3D, 'position' | 'rotation' | 'scale'>;
 export type GizmoMode = 'orbit' | TransformControlsMode;
 
 interface ViewProps {
   nodes: Node3D[];
+  models: LoadedModels;
   selected: string | null;
   mode: GizmoMode;
   onSelect: (id: string | null) => void;
@@ -87,8 +89,9 @@ function viewport(host: HTMLElement, callbacks: Pick<ViewProps, 'onSelect' | 'on
       (event.clientX - rect.left) / rect.width * 2 - 1,
       -(event.clientY - rect.top) / rect.height * 2 + 1,
     ), camera);
-    let hit: Object3D | null = ray.intersectObjects([...objects.values()], true)[0]?.object ?? null;
-    while (hit && !hit.userData.nodeId) hit = hit.parent;
+    const roots = new Set(objects.values());
+    let hit: Object3D | null = ray.intersectObjects([...roots], true)[0]?.object ?? null;
+    while (hit && !roots.has(hit)) hit = hit.parent;
     callbacks.onSelect(hit?.userData.nodeId ?? null);
   }, options);
   canvas.addEventListener('pointercancel', () => {
@@ -101,21 +104,24 @@ function viewport(host: HTMLElement, callbacks: Pick<ViewProps, 'onSelect' | 'on
   }, options);
 
   let previousNodes: Node3D[] | undefined;
+  let previousModels: LoadedModels | undefined;
   let previousSelection: string | null;
   let previousMode: GizmoMode;
-  function update({ nodes, selected, mode }: ViewProps) {
-    if (nodes === previousNodes && selected === previousSelection && mode === previousMode) return;
+  function update({ nodes, models, selected, mode }: ViewProps) {
+    if (nodes === previousNodes && models === previousModels && selected === previousSelection && mode === previousMode) return;
     previousSelection = selected;
     previousMode = mode;
     gizmo.detach();
-    if (nodes !== previousNodes) {
-      setNodes(nodes);
+    if (nodes !== previousNodes || models !== previousModels) {
+      setNodes(nodes, models);
       previousNodes = nodes;
+      previousModels = models;
     }
     const object = selected ? objects.get(selected) : undefined;
     outline.visible = object !== undefined && !object.type.endsWith('Camera');
     if (object && outline.visible) outline.setFromObject(object);
-    const usable = object && mode !== 'orbit' && (mode !== 'scale' || object.type === 'Mesh');
+    const usable = object && mode !== 'orbit' && (mode !== 'scale' ||
+      (object.type !== 'DirectionalLight' && !object.type.endsWith('Camera')));
     gizmo.enabled = Boolean(usable);
     if (usable) {
       gizmo.setMode(mode);
@@ -167,17 +173,17 @@ export function EditViewport3D(props: ViewProps) {
   );
 }
 
-export function PlayViewport3D({ project }: { project: Project3D }) {
+export function PlayViewport3D({ project, models }: { project: Project3D; models: LoadedModels }) {
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     if (!host.current) return;
     try {
-      return mountGame(host.current, project);
+      return mountGame(host.current, project, models);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : 'Could not start the 3D game.');
     }
-  }, [project]);
+  }, [project, models]);
   return (
     <div className="three-view three-play">
       <div className="three-surface" ref={host} />

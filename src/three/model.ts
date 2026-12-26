@@ -1,6 +1,7 @@
 export const kinds = ['ground', 'cube', 'sphere', 'camera', 'light'] as const;
+const objectKinds = [...kinds, 'model'] as const;
 export const roles = ['decoration', 'wall', 'player', 'collectible'] as const;
-export type Kind3D = typeof kinds[number];
+export type Kind3D = typeof objectKinds[number];
 export type Role3D = typeof roles[number];
 export type Vector3D = [number, number, number];
 
@@ -14,19 +15,31 @@ export interface Node3D {
   scale: Vector3D;
   color: string;
   intensity: number;
+  assetId?: string;
+}
+
+export interface Asset3D {
+  id: string;
+  name: string;
+  /** Original GLB bytes encoded in base64. */
+  glb: string;
 }
 
 export interface Project3D {
   format: 'phaser-gui-tool-3d';
-  version: 1;
+  version: 2;
   name: string;
   nodes: Node3D[];
+  assets: Asset3D[];
 }
 
 export const MAX_NODES = 250;
-export const MAX_FILE_BYTES = 512_000;
+export const MAX_ASSETS = 32;
+export const MAX_MODEL_BYTES = 8 * 1024 * 1024;
+export const MAX_LIBRARY_BYTES = 16 * 1024 * 1024;
+export const MAX_FILE_BYTES = Math.ceil(MAX_LIBRARY_BYTES / 3) * 4 + 512_000;
 export const labels: Record<Kind3D, string> = {
-  ground: 'Ground', cube: 'Cube', sphere: 'Sphere', camera: 'Camera', light: 'Light',
+  ground: 'Ground', cube: 'Cube', sphere: 'Sphere', camera: 'Camera', light: 'Light', model: 'Model',
 };
 export const transformLimits = {
   position: [-256, 256],
@@ -60,8 +73,9 @@ export function padRun3D(): Project3D {
 
   return {
     format: 'phaser-gui-tool-3d',
-    version: 1,
+    version: 2,
     name: 'Pad Run 3D',
+    assets: [],
     nodes: [
       node('floor', 'ground', 'Arena floor', { position: [0, -0.1, 0], scale: [14, 0.2, 10], color: '#263b54' }),
       wall('north', 'North wall', [0, 0.4, -5], [14, 0.8, 0.3]),
@@ -98,11 +112,42 @@ function listed<T extends string>(list: readonly T[], value: unknown): value is 
   return list.includes(value as T);
 }
 
+function validId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(value);
+}
+
+export function modelByteLength(glb: string) {
+  const padding = glb.endsWith('==') ? 2 : Number(glb.endsWith('='));
+  return glb.length / 4 * 3 - padding;
+}
+
+function parseAssets(value: unknown): Asset3D[] {
+  if (!Array.isArray(value) || value.length > MAX_ASSETS) throw new Error('Invalid 3D asset library.');
+  const ids = new Set<string>();
+  let total = 0;
+  return value.map((asset: unknown) => {
+    if (!record(asset) || !validId(asset.id) || ids.has(asset.id) ||
+        typeof asset.name !== 'string' || !asset.name.trim() || asset.name.length > 100 ||
+        typeof asset.glb !== 'string' || asset.glb.length % 4 !== 0 ||
+        modelByteLength(asset.glb) < 20 || modelByteLength(asset.glb) > MAX_MODEL_BYTES ||
+        /[^A-Za-z0-9+/=]/.test(asset.glb) ||
+        (asset.glb.includes('=') && asset.glb.indexOf('=') !== asset.glb.length - (asset.glb.endsWith('==') ? 2 : 1))) {
+      throw new Error('The 3D project contains an invalid GLB asset.');
+    }
+    ids.add(asset.id);
+    total += modelByteLength(asset.glb);
+    if (total > MAX_LIBRARY_BYTES) throw new Error('The 3D asset library exceeds 16 MiB.');
+    return { id: asset.id, name: asset.name, glb: asset.glb };
+  });
+}
+
 export function parseProject3D(raw: string): Project3D {
   const data: unknown = JSON.parse(raw);
-  if (!record(data) || data.format !== 'phaser-gui-tool-3d' || data.version !== 1) {
-    throw new Error('Choose a version 1 Three.js project (.scene3d.json).');
+  if (!record(data) || data.format !== 'phaser-gui-tool-3d' || (data.version !== 1 && data.version !== 2)) {
+    throw new Error('Choose a Three.js project (.scene3d.json) with version 1 or 2.');
   }
+  const assets = data.version === 1 ? [] : parseAssets(data.assets);
+  const assetsById = new Set(assets.map((asset) => asset.id));
   if (typeof data.name !== 'string' || data.name.length > 100 || !Array.isArray(data.nodes) || data.nodes.length > MAX_NODES) {
     throw new Error('Invalid 3D project name or scene.');
   }
@@ -110,9 +155,9 @@ export function parseProject3D(raw: string): Project3D {
   let cameras = 0;
   let players = 0;
   const nodes = data.nodes.map((node: unknown): Node3D => {
-    if (!record(node) || typeof node.id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(node.id) ||
+    if (!record(node) || !validId(node.id) ||
       ids.has(node.id) || typeof node.name !== 'string' || node.name.length > 100 ||
-      !listed(kinds, node.kind) || !listed(roles, node.role) ||
+      !listed(objectKinds, node.kind) || !listed(roles, node.role) ||
       !vector(node.position, transformLimits.position) || !vector(node.rotation, transformLimits.rotation) ||
       !vector(node.scale, transformLimits.scale) || typeof node.color !== 'string' ||
       !/^#[0-9a-f]{6}$/i.test(node.color) || !between(node.intensity, 0, 10) ||
@@ -122,11 +167,16 @@ export function parseProject3D(raw: string): Project3D {
     ids.add(node.id);
     if (node.kind === 'camera') cameras += 1;
     if (node.role === 'player') players += 1;
-    const { id, name, kind, role, position, rotation, scale, color, intensity } = node;
-    return { id, name, kind, role, position, rotation, scale, color, intensity };
+    const { id, name, kind, role, position, rotation, scale, color, intensity, assetId } = node;
+    const result = { id, name, kind, role, position, rotation, scale, color, intensity };
+    if (kind !== 'model') return result;
+    if (typeof assetId !== 'string' || !assetsById.has(assetId)) {
+      throw new Error('A model object refers to a missing GLB asset.');
+    }
+    return { ...result, assetId };
   });
   if (cameras > 1 || players > 1) throw new Error('A scene can have one game camera and one player.');
-  return { format: data.format, version: data.version, name: data.name, nodes };
+  return { format: data.format, version: 2, name: data.name, nodes, assets };
 }
 
 export function playIssue(project: Project3D) {

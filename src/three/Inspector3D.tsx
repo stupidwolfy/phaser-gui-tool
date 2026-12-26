@@ -72,10 +72,11 @@ function NumberField({ label, min, max, step, value, onCommit }: {
   );
 }
 
-export function Inspector3D({ node, onChange, onDelete, hasAnotherPlayer }: {
+export function Inspector3D({ node, onChange, onDelete, onDuplicate, hasAnotherPlayer }: {
   node: Node3D | undefined;
   onChange: (patch: Partial<Node3D>) => void;
   onDelete: () => void;
+  onDuplicate?: () => void;
   hasAnotherPlayer: boolean;
 }) {
   const title = useId();
@@ -96,7 +97,7 @@ export function Inspector3D({ node, onChange, onDelete, hasAnotherPlayer }: {
               <VectorField key={channel} channel={channel} value={node[channel]}
                 onChange={(value) => onChange({ [channel]: value })} />
           ))}
-          {node.kind !== 'camera' && (
+          {node.kind !== 'camera' && node.kind !== 'model' && (
             <label className="three-color">
               {isMesh ? 'Material color' : 'Light color'}
               <input type="color" value={node.color} onChange={(event) => onChange({ color: event.target.value })} />
@@ -121,7 +122,11 @@ export function Inspector3D({ node, onChange, onDelete, hasAnotherPlayer }: {
               </select>
             </label>
           )}
-          <button type="button" className="btn three-remove" onClick={onDelete}>Delete object</button>
+          <div className="three-add">
+            {node.kind === 'model' && <button type="button" className="btn" disabled={!onDuplicate}
+              onClick={onDuplicate}>Duplicate model</button>}
+            <button type="button" className="btn three-remove" onClick={onDelete}>Delete object</button>
+          </div>
         </div>
       )}
     </section>
