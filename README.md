@@ -38,7 +38,21 @@ ground plane and walls block it using axis-aligned bounds.
 **Export offline HTML** downloads a game you can open directly from disk.
 Use **Back to 2D** to return to Phaser and **New → Open or resume 3D editor** to come back.
 Each editor has its own browser draft and undo history. This prototype covers a single
-scene with one game camera. Gravity and rigid-body simulation are deferred.
+scene with one game camera.
+
+In the 3D **Scene** panel, choose **New physics demo** to try the Physics Lab.
+Watch the falling box and bouncing ball, then drive the runner into the orange
+box to push it. **Enable 3D physics** opts a scene into Rapier. Set gravity in
+the Scene panel, and assign fixed or dynamic bodies, density, friction, and
+restitution to primitives in the inspector. Ground and cube colliders use box
+dimensions. Sphere colliders use the largest scale axis. The player has a
+controlled dynamic body, walls default to fixed, and collectibles remain
+score triggers. Imported GLBs can decorate physics scenes.
+
+Play simulates a copy of the authored scene. Restart rebuilds the physics
+world, and Stop returns to the authored poses. Existing Pad Run projects use
+their original movement and collision until physics is enabled. Physics
+exports embed Rapier and its WebAssembly in the offline HTML.
 
 In **Assets**, choose **Import GLB**, then **Place** to add a model to the scene.
 Each placed model is one editable object with its original internal transforms.

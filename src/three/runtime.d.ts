@@ -1,6 +1,7 @@
 import type { Object3D, PerspectiveCamera, Scene } from 'three';
 import type { Node3D, Project3D } from './model';
 import type { LoadedModels } from './glb.js';
+import type Rapier from '@dimforge/rapier3d-compat';
 
 export function createStage(host: HTMLElement, editable?: boolean): {
   canvas: HTMLCanvasElement;
@@ -12,4 +13,4 @@ export function createStage(host: HTMLElement, editable?: boolean): {
   dispose(): void;
 };
 
-export function mountGame(host: HTMLElement, project: Project3D, models: LoadedModels): () => void;
+export function mountGame(host: HTMLElement, project: Project3D, models: LoadedModels, rapier?: typeof Rapier): () => void;

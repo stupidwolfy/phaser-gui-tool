@@ -171,7 +171,65 @@ function allowedStep(box, walls, axis, distance) {
   return step;
 }
 
-export function mountGame(host, project, models) {
+function physicsWorld(rapier, project, objects) {
+  const world = new rapier.World({ x: 0, y: project.gravityY, z: 0 });
+  const timestep = 1 / 60;
+  world.timestep = timestep;
+  const moving = [];
+  let player;
+  let elapsed = 0;
+  try {
+    for (const node of project.nodes) {
+      if (!['ground', 'cube', 'sphere'].includes(node.kind) || node.role === 'collectible') continue;
+      const controlled = node.role === 'player';
+      const bodyType = controlled ? 'dynamic' : node.body?.type ?? (node.role === 'wall' ? 'fixed' : undefined);
+      if (!bodyType) continue;
+      const object = objects.get(node.id);
+      // Read the authored pose even when restarting a previously simulated object.
+      object.position.fromArray(node.position);
+      object.rotation.set(...node.rotation.map(toRadians));
+      const [x, y, z] = node.position;
+      const description = bodyType === 'dynamic'
+        ? rapier.RigidBodyDesc.dynamic().setCcdEnabled(true)
+        : rapier.RigidBodyDesc.fixed();
+      if (controlled) description.lockRotations();
+      const body = world.createRigidBody(description.setTranslation(x, y, z).setRotation(object.quaternion));
+      const half = node.scale.map((value) => value / 2);
+      const shape = node.kind === 'sphere'
+        ? rapier.ColliderDesc.ball(Math.max(...half))
+        : rapier.ColliderDesc.cuboid(...half);
+      world.createCollider(shape.setDensity(node.body?.density ?? 1)
+        .setFriction(node.body?.friction ?? 0.6).setRestitution(node.body?.restitution ?? 0), body);
+      if (bodyType === 'dynamic') moving.push({ object, body });
+      if (controlled) player = body;
+    }
+  } catch (error) {
+    world.free();
+    throw error;
+  }
+  return {
+    step(dt, movement) {
+      elapsed += dt;
+      while (elapsed >= timestep) {
+        const velocity = player.linvel();
+        if (movement.lengthSq() || Math.abs(velocity.x) + Math.abs(velocity.z) > 0.001) {
+          player.setLinvel({ x: movement.x * 4.5, y: velocity.y, z: movement.z * 4.5 }, true);
+        }
+        world.step();
+        elapsed -= timestep;
+      }
+      for (const { object, body } of moving) {
+        const { x, y, z } = body.translation();
+        const rotation = body.rotation();
+        object.position.set(x, y, z);
+        object.quaternion.set(rotation.x, rotation.y, rotation.z, rotation.w);
+      }
+    },
+    dispose: () => world.free(),
+  };
+}
+
+export function mountGame(host, project, models, rapier) {
   const stage = createStage(host);
   stage.setNodes(project.nodes, models);
   const player = stage.objects.get(project.nodes.find((node) => node.role === 'player').id);
@@ -210,6 +268,7 @@ export function mountGame(host, project, models) {
   let collected = 0;
   let time = null;
   let frame;
+  let physics;
 
   function updateScore() {
     const complete = pickups.length > 0 && collected === pickups.length;
@@ -223,6 +282,11 @@ export function mountGame(host, project, models) {
 
   function restart() {
     releaseInputs();
+    if (rapier) {
+      physics?.dispose();
+      physics = physicsWorld(rapier, project, stage.objects);
+      time = null;
+    }
     player.position.copy(spawn);
     playerBox.copy(spawnBox);
     for (const { object } of pickups) object.visible = true;
@@ -262,13 +326,19 @@ export function mountGame(host, project, models) {
     const directions = new Set([...touches.values(), ...Array.from(pressed, (key) => heldKeys[key])]);
     movement.set(Number(directions.has('right')) - Number(directions.has('left')), 0,
       Number(directions.has('down')) - Number(directions.has('up')));
-    if (movement.lengthSq()) {
-      movement.normalize().multiplyScalar(dt * 4.5);
-      for (const axis of ['x', 'z']) {
-        const step = allowedStep(playerBox, walls, axis, movement[axis]);
-        player.position[axis] += step;
-        playerBox.min[axis] += step;
-        playerBox.max[axis] += step;
+    if (physics || movement.lengthSq()) {
+      movement.normalize();
+      if (physics) {
+        physics.step(dt, movement);
+        playerBox.setFromObject(player);
+      } else {
+        movement.multiplyScalar(dt * 4.5);
+        for (const axis of ['x', 'z']) {
+          const step = allowedStep(playerBox, walls, axis, movement[axis]);
+          player.position[axis] += step;
+          playerBox.min[axis] += step;
+          playerBox.max[axis] += step;
+        }
       }
       for (const { object, box } of pickups) {
         if (object.visible && playerBox.intersectsBox(box)) {
@@ -281,11 +351,20 @@ export function mountGame(host, project, models) {
     }
     frame = requestAnimationFrame(tick);
   }
-  restart();
+  try {
+    restart();
+  } catch (error) {
+    abort.abort();
+    physics?.dispose();
+    hud.remove();
+    stage.dispose();
+    throw error;
+  }
   frame = requestAnimationFrame(tick);
   return () => {
     cancelAnimationFrame(frame);
     abort.abort();
+    physics?.dispose();
     hud.remove();
     stage.dispose();
   };

@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { labels, roles, transformLimits, type Node3D, type Role3D, type Vector3D } from './model';
+import { defaultBody, hasCollider, labels, roles, transformLimits, type Body3D, type Node3D, type Role3D, type Vector3D } from './model';
 
 const axes = ['X', 'Y', 'Z'] as const;
 const transforms = {
@@ -41,7 +41,7 @@ function VectorField({ channel, value, onChange }: {
 }
 
 // Leaving the field or pressing Enter groups typing into one undo step.
-function NumberField({ label, min, max, step, value, onCommit }: {
+export function NumberField({ label, min, max, step, value, onCommit }: {
   label: string;
   min: number;
   max: number;
@@ -72,12 +72,13 @@ function NumberField({ label, min, max, step, value, onCommit }: {
   );
 }
 
-export function Inspector3D({ node, onChange, onDelete, onDuplicate, hasAnotherPlayer }: {
+export function Inspector3D({ node, onChange, onDelete, onDuplicate, hasAnotherPlayer, physics }: {
   node: Node3D | undefined;
   onChange: (patch: Partial<Node3D>) => void;
   onDelete: () => void;
   onDuplicate?: () => void;
   hasAnotherPlayer: boolean;
+  physics: boolean;
 }) {
   const title = useId();
   const isMesh = node && node.kind !== 'camera' && node.kind !== 'light';
@@ -121,6 +122,37 @@ export function Inspector3D({ node, onChange, onDelete, onDuplicate, hasAnotherP
                 ))}
               </select>
             </label>
+          )}
+          {physics && hasCollider(node.kind) && node.role !== 'collectible' && (
+            <>
+              {node.role === 'player' ? <p>The player uses a controlled dynamic body.</p> : (
+                <label>
+                  Rigid body
+                  <select value={node.body?.type ?? ''} onChange={(event) => {
+                    const type = event.target.value as Body3D['type'] | '';
+                    onChange({ body: type ? { ...(node.body ?? defaultBody), type } : undefined });
+                  }}>
+                    <option value="">{node.role === 'wall' ? 'Default (fixed wall)' : 'None'}</option>
+                    <option value="fixed">Fixed</option>
+                    <option value="dynamic">Dynamic</option>
+                  </select>
+                </label>
+              )}
+              {node.body && node.role !== 'player' && ([
+                ['density', 'Density', 0.05, 20], ['friction', 'Friction', 0, 1],
+                ['restitution', 'Restitution', 0, 1],
+              ] as const).map(([key, label, min, max]) => (
+                <label key={key}>
+                  {label}
+                  <NumberField key={node.body![key]} label={label} min={min} max={max} step={0.05}
+                    value={node.body![key]} onCommit={(value) => {
+                      if (node.body) onChange({ body: { ...node.body, [key]: value } });
+                    }} />
+                </label>
+              ))}
+              {(node.body || node.role === 'player' || node.role === 'wall') &&
+                <p>{node.kind === 'sphere' ? 'Sphere collider uses the largest scale axis.' : 'Box collider follows the mesh dimensions.'}</p>}
+            </>
           )}
           <div className="three-add">
             {node.kind === 'model' && <button type="button" className="btn" disabled={!onDuplicate}
