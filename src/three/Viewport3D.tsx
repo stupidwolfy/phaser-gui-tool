@@ -6,6 +6,7 @@ import { transformLimits, type Node3D, type Vector3D } from './model';
 import { createStage, mountGame } from './runtime.js';
 import type { Project3D } from './model';
 import type { LoadedModels } from './glb.js';
+import { loadRapier } from './rapier3D';
 
 type Transform = Pick<Node3D, 'position' | 'rotation' | 'scale'>;
 export type GizmoMode = 'orbit' | TransformControlsMode;
@@ -176,17 +177,28 @@ export function EditViewport3D(props: ViewProps) {
 export function PlayViewport3D({ project, models }: { project: Project3D; models: LoadedModels }) {
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(project.gravityY !== undefined);
   useEffect(() => {
-    if (!host.current) return;
-    try {
-      return mountGame(host.current, project, models);
-    } catch (problem) {
-      setError(problem instanceof Error ? problem.message : 'Could not start the 3D game.');
+    let cancelled = false;
+    let dispose: (() => void) | undefined;
+    async function start() {
+      try {
+        const rapier = project.gravityY === undefined ? undefined : await loadRapier();
+        if (cancelled || !host.current) return;
+        dispose = mountGame(host.current, project, models, rapier);
+      } catch (problem) {
+        if (!cancelled) setError(problem instanceof Error ? problem.message : 'Could not start the 3D game.');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     }
+    void start();
+    return () => { cancelled = true; dispose?.(); };
   }, [project, models]);
   return (
     <div className="three-view three-play">
       <div className="three-surface" ref={host} />
+      {loading && <p className="three-view-error" role="status">Loading physics…</p>}
       {error && <p className="three-view-error" role="alert">{error}</p>}
     </div>
   );

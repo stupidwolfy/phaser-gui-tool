@@ -15,6 +15,7 @@
     "test:report": "playwright show-report"
   },
   "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
     "fflate": "^0.8.3",
     "onnxruntime-web": "1.31.1",
     "phaser": "^4.2.1",

@@ -4,6 +4,18 @@ export const roles = ['decoration', 'wall', 'player', 'collectible'] as const;
 export type Kind3D = typeof objectKinds[number];
 export type Role3D = typeof roles[number];
 export type Vector3D = [number, number, number];
+export interface Body3D {
+  type: 'fixed' | 'dynamic';
+  density: number;
+  friction: number;
+  restitution: number;
+}
+
+export const defaultBody: Body3D = { type: 'fixed', density: 1, friction: 0.6, restitution: 0 };
+export const gravityRange = [-30, 0] as const;
+export function hasCollider(kind: Kind3D) {
+  return kind === 'ground' || kind === 'cube' || kind === 'sphere';
+}
 
 export interface Node3D {
   id: string;
@@ -16,6 +28,7 @@ export interface Node3D {
   color: string;
   intensity: number;
   assetId?: string;
+  body?: Body3D;
 }
 
 export interface Asset3D {
@@ -31,6 +44,7 @@ export interface Project3D {
   name: string;
   nodes: Node3D[];
   assets: Asset3D[];
+  gravityY?: number;
 }
 
 export const MAX_NODES = 250;
@@ -92,6 +106,29 @@ export function padRun3D(): Project3D {
       coin('coin-e', [5.7, 0.42, 0.5]),
       node('camera', 'camera', 'Game camera', { position: [0, 13, 12], rotation: [-47, 0, 0] }),
       node('sun', 'light', 'Sun', { position: [-4, 8, 5] }),
+    ],
+  };
+}
+
+export function physicsDemo3D(): Project3D {
+  const scene = padRun3D();
+  const cube = (id: string, name: string, position: Vector3D, color: string): Node3D => ({
+    ...makeNode('cube', id), name, position, color, body: { ...defaultBody, type: 'dynamic' },
+  });
+  return {
+    ...scene, name: 'Physics Lab', gravityY: -9.81,
+    nodes: [
+      ...scene.nodes.filter(({ id }) => !['barrier', 'block'].includes(id)).map((node): Node3D => {
+        if (node.id === 'floor') return { ...node, body: { ...defaultBody } };
+        if (node.id === 'runner') return { ...node, position: [-4.5, 0.46, 2] };
+        return node;
+      }),
+      cube('push-box', 'Push box', [-2.8, 0.52, 2], '#f88850'),
+      cube('fall-box', 'Falling box', [2.4, 3.6, -0.5], '#f35db0'),
+      {
+        ...makeNode('sphere', 'fall-ball'), name: 'Bouncing ball', position: [0.3, 4.6, -1.2],
+        color: '#7e9fff', body: { ...defaultBody, type: 'dynamic', restitution: 0.65 },
+      },
     ],
   };
 }
@@ -168,7 +205,15 @@ export function parseProject3D(raw: string): Project3D {
     if (node.kind === 'camera') cameras += 1;
     if (node.role === 'player') players += 1;
     const { id, name, kind, role, position, rotation, scale, color, intensity, assetId } = node;
-    const result = { id, name, kind, role, position, rotation, scale, color, intensity };
+    const result: Node3D = { id, name, kind, role, position, rotation, scale, color, intensity };
+    if (node.body !== undefined) {
+      const body = node.body;
+      if (!hasCollider(kind) || !record(body) || (body.type !== 'fixed' && body.type !== 'dynamic') ||
+          !between(body.density, 0.05, 20) || !between(body.friction, 0, 1) || !between(body.restitution, 0, 1)) {
+        throw new Error('The 3D project contains an invalid rigid body.');
+      }
+      result.body = { type: body.type, density: body.density, friction: body.friction, restitution: body.restitution };
+    }
     if (kind !== 'model') return result;
     if (typeof assetId !== 'string' || !assetsById.has(assetId)) {
       throw new Error('A model object refers to a missing GLB asset.');
@@ -176,11 +221,20 @@ export function parseProject3D(raw: string): Project3D {
     return { ...result, assetId };
   });
   if (cameras > 1 || players > 1) throw new Error('A scene can have one game camera and one player.');
-  return { format: data.format, version: 2, name: data.name, nodes, assets };
+  const result: Project3D = { format: data.format, version: 2, name: data.name, nodes, assets };
+  if (data.gravityY !== undefined) {
+    if (!between(data.gravityY, ...gravityRange)) throw new Error('The 3D project contains invalid gravity.');
+    result.gravityY = data.gravityY;
+  }
+  return result;
 }
 
 export function playIssue(project: Project3D) {
   if (!project.nodes.some((node) => node.kind === 'camera')) return 'Add a game camera to play or export.';
   if (!project.nodes.some((node) => node.role === 'player')) return 'Assign the Player role to a mesh to play or export.';
+  if (project.gravityY !== undefined && project.nodes.some((node) =>
+    (node.role === 'wall' || node.role === 'player') && !hasCollider(node.kind))) {
+    return 'Use primitive meshes for the player and walls in a physics scene.';
+  }
   return null;
 }

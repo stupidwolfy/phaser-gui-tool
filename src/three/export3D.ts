@@ -7,6 +7,7 @@ import glbSource from './glb.js?raw';
 import runtimeSource from './runtime.js?raw';
 import style from './game.css?raw';
 import type { Project3D } from './model';
+import { rapierSource } from './rapier3D';
 
 // Load with the 3D editor so exporting needs no requests after the editor opens.
 const { default: coreSource } = await import('../../node_modules/three/build/three.core.js?raw');
@@ -16,9 +17,12 @@ function embed(value: unknown) {
   return JSON.stringify(value).replaceAll('<', '\\u003c');
 }
 
-export function offlineGame3D(project: Project3D) {
+export async function offlineGame3D(project: Project3D) {
   const placedAssets = new Set(project.nodes.map((node) => node.assetId));
   const game = { ...project, assets: project.assets.filter((asset) => placedAssets.has(asset.id)) };
+  const loadPhysics = project.gravityY === undefined ? 'const rapier = undefined;' : `
+      const { default: rapier } = await import(moduleUrl(${embed(await rapierSource())}));
+      await rapier.init();`;
   const loadModels = game.assets.length ? `
       const geometry = moduleUrl(withThree(${embed(geometrySource)}));
       const skeleton = moduleUrl(withThree(${embed(skeletonSource)}));
@@ -63,8 +67,9 @@ export function offlineGame3D(project: Project3D) {
       const withThree = (source) => source.replace("'three'", JSON.stringify(renderer));
       const runtime = moduleUrl(withThree(${embed(runtimeSource)}));
       ${loadModels}
+      ${loadPhysics}
       const { mountGame } = await import(runtime);
-      mountGame(host, project, models);
+      mountGame(host, project, models, rapier);
     } catch (error) {
       for (const model of models.values()) model.dispose();
       const message = document.createElement('p');
