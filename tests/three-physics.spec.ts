@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { EditorPage } from './helpers/editor';
@@ -7,8 +7,7 @@ import { padRun3D, parseProject3D } from '../src/three/model';
 const bar = (page: Page) => page.locator('.three-editor');
 const button = (page: Page, name: string) => bar(page).getByRole('button', { name, exact: true });
 
-async function center(page: Page, canvas: Locator, color: 'pink' | 'orange') {
-  const screenshot = await canvas.screenshot();
+async function colorCenter(page: Page, bytes: string, color: 'pink' | 'orange') {
   return page.evaluate(async ({ bytes, color }) => {
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], { type: 'image/png' }));
     const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
@@ -24,7 +23,62 @@ async function center(page: Page, canvas: Locator, color: 'pink' | 'orange') {
     }
     image.close();
     return { x: count ? x / count : -1, y: count ? y / count : -1, count };
-  }, { bytes: screenshot.toString('base64'), color });
+  }, { bytes, color });
+}
+
+async function center(page: Page, canvas: Locator, color: 'pink' | 'orange') {
+  return colorCenter(page, (await canvas.screenshot()).toString('base64'), color);
+}
+
+type RestartButton = HTMLButtonElement & { resetFrame?: string };
+
+async function restartFrame(page: Page) {
+  const restart = page.getByRole('button', { name: 'Restart', exact: true });
+  await restart.evaluate((button: RestartButton) => {
+    const canvas = button.closest('.three-game-hud')?.parentElement?.querySelector('canvas');
+    if (!canvas) throw new Error('Missing game canvas for Restart');
+    // The game already registered its listener. Read the pose it rendered in
+    // the same click, before the next physics step or WebGL buffer clear.
+    button.addEventListener('click', () => {
+      button.resetFrame = canvas.toDataURL('image/png');
+    }, { once: true });
+  });
+  await restart.click();
+  const frame = await restart.evaluate((button: RestartButton) => {
+    const captured = button.resetFrame;
+    delete button.resetFrame;
+    return captured;
+  });
+  expect(frame).toMatch(/^data:image\/png;base64,/);
+  return frame!.split(',')[1];
+}
+
+async function pushBox(page: Page, context: BrowserContext, canvas: Locator, mobile: boolean) {
+  const orange = await center(page, canvas, 'orange');
+  expect(orange.count).toBeGreaterThan(20);
+  const push = () => expect.poll(async () => (await center(page, canvas, 'orange')).x).toBeGreaterThan(orange.x + 18);
+  if (mobile) {
+    const control = page.getByRole('button', { name: 'Move right', exact: true });
+    const { x, y, width, height } = (await control.boundingBox())!;
+    const cdp = await context.newCDPSession(page);
+    try {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart', touchPoints: [{ x: x + width / 2, y: y + height / 2 }],
+      });
+      await push();
+    } finally {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach();
+    }
+  } else {
+    await page.keyboard.down('ArrowRight');
+    try {
+      await push();
+    } finally {
+      await page.keyboard.up('ArrowRight');
+    }
+  }
+  return orange.x;
 }
 
 test('legacy 3D projects keep Pad Run physics and invalid body settings fail validation', () => {
@@ -67,48 +121,29 @@ test('Rapier floor, falling and pushing, restart, authored pose and offline expo
   await button(page, 'Play').click();
   const canvas = page.getByLabel('3D game viewport');
   await expect(canvas).toBeVisible();
-  const settle = async (targetPage: Page, targetCanvas: Locator) => {
+  const settle = async (targetPage: Page, targetCanvas: Locator, expectedY?: number) => {
     let previous = -100;
     await expect.poll(async () => {
       const { y, count } = await center(targetPage, targetCanvas, 'pink');
-      const stable = count > 20 && Math.abs(y - previous) < 0.5;
+      const stable = count > 20 && Math.abs(y - previous) < 0.5 &&
+        (expectedY === undefined || Math.abs(y - expectedY) < 2);
       previous = y;
       return stable;
     }, { intervals: [300, 220, 240] }).toBe(true);
     return previous;
   };
-  const landed = await settle(page, canvas);
-  const orange = await center(page, canvas, 'orange');
-  expect(orange.count).toBeGreaterThan(20);
-  const push = () => expect.poll(async () => (await center(page, canvas, 'orange')).x).toBeGreaterThan(orange.x + 18);
-  if (isMobile) {
-    const control = page.getByRole('button', { name: 'Move right', exact: true });
-    const { x, y, width, height } = (await control.boundingBox())!;
-    const cdp = await context.newCDPSession(page);
-    try {
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchStart', touchPoints: [{ x: x + width / 2, y: y + height / 2 }],
-      });
-      await push();
-    } finally {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      await cdp.detach();
-    }
-  } else {
-    await page.keyboard.down('ArrowRight');
-    try {
-      await push();
-    } finally {
-      await page.keyboard.up('ArrowRight');
-    }
+  async function verifyRestart(target: Page, targetCanvas: Locator) {
+    const landed = await settle(target, targetCanvas);
+    const orangeX = await pushBox(target, context, targetCanvas, isMobile);
+    const reset = await colorCenter(target, await restartFrame(target), 'pink');
+    expect(reset.count).toBeGreaterThan(20);
+    expect(reset.y).toBeLessThan(landed - 9);
+    await settle(target, targetCanvas, landed);
+    // A visual-only reset would let the old physics body put the box back at
+    // its pushed position as soon as simulation resumed.
+    expect(Math.abs((await center(target, targetCanvas, 'orange')).x - orangeX)).toBeLessThan(2);
   }
-  await page.getByRole('button', { name: 'Restart', exact: true }).click();
-  await expect.poll(async () => {
-    const point = await center(page, canvas, 'pink');
-    return point.count > 20 && point.y < landed - 9;
-  }, { intervals: [25, 50, 50] }).toBe(true);
-  expect(Math.abs((await settle(page, canvas)) - landed)).toBeLessThan(2);
-  expect(Math.abs((await center(page, canvas, 'orange')).x - orange.x)).toBeLessThan(2);
+  await verifyRestart(page, canvas);
   await button(page, 'Stop').click();
   expect(JSON.parse((await save()).toString())).toEqual(JSON.parse(authored.toString()));
 
@@ -130,12 +165,6 @@ test('Rapier floor, falling and pushing, restart, authored pose and offline expo
   await game.goto(pathToFileURL(path).href);
   const exported = game.getByLabel('3D game viewport');
   await expect(exported).toBeVisible();
-  const exportedLanding = await settle(game, exported);
-  await game.getByRole('button', { name: 'Restart', exact: true }).click();
-  await expect.poll(async () => {
-    const point = await center(game, exported, 'pink');
-    return point.count > 20 && point.y < exportedLanding - 9;
-  }, { intervals: [25, 50, 50] }).toBe(true);
-  expect(Math.abs((await settle(game, exported)) - exportedLanding)).toBeLessThan(2);
+  await verifyRestart(game, exported);
   expect(remote).toEqual([]);
 });
