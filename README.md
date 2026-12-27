@@ -22,6 +22,26 @@ Adding a scene keeps your project settings and gives each example its own variab
 Restart only resets that example's values. Undo removes the scene and its variables
 together. If you selected a specific Start scene, Play still starts there.
 
+## Experimental mixed scenes
+
+Choose **New → Open or resume mixed scenes** (on a phone, open **File** first).
+**Dimension Relay** starts in 2D Pad Run. Move right to the east boost, then up
+to the first pickup in 3D. The game returns to a 2D scene whose labels show the
+shared Score and HP. **Restart game** resets both values and returns to the
+first scene. **Export mixed HTML** downloads the same game for offline play.
+
+Edit the route, goals and HP change in the mixed workspace. **Edit 2D scenes**
+and **Edit 3D scene** use the existing editors for the contents of each stage.
+Use **Back to route** to access mixed Undo and Redo, and **Save mixed project**
+to download both dimensions in one `.mixed.json` file. The mixed browser draft
+has a separate storage slot and file format.
+
+This version supports a 2D → 3D → 2D route with two numeric variables shared
+within a run. Each stage uses its own engine's controls, physics, audio and
+rules. Other live state stays in its stage. The shared values reset on a fresh
+run, including in the standalone HTML. Arbitrary routes, cross-dimension
+rules, and shared saves across runs are future work.
+
 ## Experimental Three.js editor
 
 Run `npm ci` and `npm run dev -- --host 127.0.0.1`, then open

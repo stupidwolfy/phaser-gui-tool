@@ -1,0 +1,31 @@
+.mixed-editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.mixed-editor[hidden] { display: none; }
+.mixed-editor > iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
+
+.mixed-editor__toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.mixed-editor__toolbar h1 { margin: 0 12px 0 0; font-size: 18px; }
+.mixed-editor__toolbar .btn { min-height: 44px; }
+.mixed-editor__route { padding: 12px; overflow: auto; }
+.mixed-editor__route .mixed-editor__toolbar { padding-inline: 0; }
+.mixed-editor__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+  max-width: 900px;
+}
+.mixed-editor__fields label { display: grid; gap: 4px; }
+.mixed-editor__fields select,
+.mixed-editor__fields input { min-height: 36px; width: 100%; }

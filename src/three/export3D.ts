@@ -17,7 +17,7 @@ function embed(value: unknown) {
   return JSON.stringify(value).replaceAll('<', '\\u003c');
 }
 
-export async function offlineGame3D(project: Project3D) {
+export async function offlineGame3D(project: Project3D, mixed = false) {
   const placedAssets = new Set(project.nodes.map((node) => node.assetId));
   const game = { ...project, assets: project.assets.filter((asset) => placedAssets.has(asset.id)) };
   const loadPhysics = project.gravityY === undefined ? 'const rapier = undefined;' : `
@@ -46,6 +46,7 @@ export async function offlineGame3D(project: Project3D) {
     main { position: relative; height: 100vh; height: 100dvh; }
     p { margin: 0; padding: 20px; }
     ${style}
+    ${mixed ? '@media (pointer: coarse) { .three-game-pad { display: none; } }' : ''}
   </style>
 </head>
 <body>
@@ -69,7 +70,9 @@ export async function offlineGame3D(project: Project3D) {
       ${loadModels}
       ${loadPhysics}
       const { mountGame } = await import(runtime);
-      mountGame(host, project, models, rapier);
+      ${mixed
+        ? "const dispose = mountGame(host, project, models, rapier, (score) => window.mixedRun.send('pickups', score));\n      window.addEventListener('pagehide', dispose, { once: true });"
+        : 'mountGame(host, project, models, rapier);'}
     } catch (error) {
       for (const model of models.values()) model.dispose();
       const message = document.createElement('p');
