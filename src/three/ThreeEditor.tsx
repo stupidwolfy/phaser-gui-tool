@@ -32,10 +32,11 @@ function newHistory(project: Project3D, opened: boolean): History {
   return { project, past: [], future: [], opened: opened ? project : null };
 }
 
-export default function ThreeEditor({ active, createRequest, onBack }: {
+export default function ThreeEditor({ active, createRequest, onBack, managed }: {
   active: boolean;
   createRequest: number;
   onBack: () => void;
+  managed?: { project: Project3D; onChange: (project: Project3D) => void };
 }) {
   const [history, setHistory] = useState(() => newHistory(padRun3D(), true));
   const current = useRef(history);
@@ -72,7 +73,8 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
   const readyToPlay = !issue && !modelView.pending && !modelView.error && !importing;
 
   function updateHistory(next: History, checkpoint = true) {
-    if (next.project.assets !== current.current.project.assets) {
+    if (next.project.assets !== current.current.project.assets ||
+        (next.project.assets.length > 0 && !liveModels.current)) {
       const previous = liveModels.current;
       if (previous) retiredModels.current.push(previous.release);
       const lease = next.project.assets.length ? cache.acquire(next.project.assets) : null;
@@ -84,7 +86,10 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
     }
     current.current = next;
     setHistory(next);
-    if (checkpoint) draft.schedule(next.project);
+    if (checkpoint) {
+      if (managed) managed.onChange(next.project);
+      else draft.schedule(next.project);
+    }
   }
 
   useEffect(() => {
@@ -93,16 +98,16 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
   }, [modelView]);
 
   useEffect(() => {
-    const recovered = draft.restore();
+    const recovered = managed?.project ?? draft.restore();
     if (recovered) {
       updateHistory(newHistory(recovered, false), false);
-      setSelected(recovered.nodes[0]?.id ?? null);
-      setFileStatus('Unsaved file changes');
+      setSelected(recovered.nodes.find((item) => managed && item.role === 'player')?.id ?? recovered.nodes[0]?.id ?? null);
+      if (!managed) setFileStatus('Unsaved file changes');
     }
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (current.current.project !== current.current.opened) event.preventDefault();
     };
-    window.addEventListener('beforeunload', beforeUnload);
+    if (!managed) window.addEventListener('beforeunload', beforeUnload);
     return () => {
       window.removeEventListener('beforeunload', beforeUnload);
       draft.cancel();
@@ -110,10 +115,10 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
       liveModels.current = null;
       for (const release of retiredModels.current.splice(0)) release();
     };
-  }, [draft]);
+  }, [draft, managed]);
 
   function replace(next: Project3D, fileName?: string) {
-    if (!draft.discard()) {
+    if (!managed && !draft.discard()) {
       setNotice('Cannot clear the browser draft. Your current 3D project was kept.');
       return;
     }
@@ -348,7 +353,7 @@ export default function ThreeEditor({ active, createRequest, onBack }: {
       <header className="three-top">
         <div className="three-heading">
           <h1 ref={title} tabIndex={-1}>Three.js editor</h1>
-          <button type="button" className="btn" onClick={back}>Back to 2D</button>
+          <button type="button" className="btn" onClick={back}>{managed ? 'Back to mixed project' : 'Back to 2D'}</button>
         </div>
         {!playing && (
           <label className="three-project-name">

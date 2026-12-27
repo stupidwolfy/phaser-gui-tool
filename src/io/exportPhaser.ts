@@ -5560,6 +5560,7 @@ function buildGameConfig(
   boot: UsedScene,
   arcade: boolean,
   settings: ResolvedProjectSettings,
+  preBoot = '',
 ): string {
   const registered =
     scenes.length > 1
@@ -5577,7 +5578,7 @@ function buildGameConfig(
   width: ${num(size.width)},
   height: ${num(size.height)},
   backgroundColor: ${str(boot.scene.backgroundColor)},
-${settings.pixelArt ? '  pixelArt: true,\n' : ''}${arcadeConfig(arcade)}  scale: {
+${settings.pixelArt ? '  pixelArt: true,\n' : ''}${arcadeConfig(arcade)}${preBoot}  scale: {
     mode: ${SCALE_MODE_CONSTANT[settings.scaleMode]},
     autoCenter: Phaser.Scale.CENTER_BOTH,
   },
@@ -5827,7 +5828,7 @@ export function generateDebugPreview(project: Project, phaserSrc: string, sessio
   return runnableHtml(project, phaserSrc, session);
 }
 
-function runnableHtml(project: Project, phaserSrc?: string, session?: DebugRun): string {
+function runnableHtml(project: Project, phaserSrc?: string, session?: DebugRun, preBoot?: string): string {
   assertProjectExportable(project);
   const { scenes, ctx, boot, physics, touch, rules, labels, effects, settings } =
     prepare(project);
@@ -5926,7 +5927,7 @@ function runnableHtml(project: Project, phaserSrc?: string, session?: DebugRun):
 
 ${table}${audio}${atlases}${fonts}${variables}${tiles}${bodies}${fitted}${circled}${matter}${ground}${buttons}${pause}${keyFn}${tapFn}${matterHitFn}${labelValueFn}${bindLabelFn}${onVarFn}${effectsFn}${factories}      ${classes}
 
-      ${buildGameConfig(scenes, boot, physics.arcade, settings).replace(/\n(?!$)/g, '\n      ')}`;
+      ${buildGameConfig(scenes, boot, physics.arcade, settings, preBoot).replace(/\n(?!$)/g, '\n      ')}`;
 
   return `<!doctype html>
 <html lang="en">
@@ -5948,6 +5949,30 @@ ${table}${audio}${atlases}${fonts}${variables}${tiles}${bodies}${fitted}${circle
   </body>
 </html>
 `;
+}
+
+/** Mixed games use the same generated scenes and seed their registry before
+ * scene creation, so the existing labels and rules see the shared values. */
+export function generateMixedPhaserHtml(project: Project, phaserSrc: string, ids: string[]): string {
+  const keys = variableKeysOf(project);
+  const bindings = ids.map((id) => [id, keys.get(id)]);
+  const hook = `callbacks: { preBoot(game) {
+    const run = window.mixedRun;
+  const bindings = ${JSON.stringify(bindings)};
+    for (const [id, key] of bindings) game.registry.set(key, run.values[id]);
+    let queued = false;
+    const publish = () => {
+      if (queued) return;
+      queued = true;
+      // Send one committed snapshot after synchronous rule actions settle.
+      queueMicrotask(() => {
+        queued = false;
+        run.send('variables', Object.fromEntries(bindings.map(([id, key]) => [id, game.registry.get(key)])));
+      });
+    };
+    for (const [, key] of bindings) game.registry.events.on('changedata-' + key, publish);
+  } },`;
+  return runnableHtml(project, phaserSrc, undefined, `  ${hook}\n`);
 }
 
 /**

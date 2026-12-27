@@ -1,0 +1,59 @@
+import phaserUrl from '../../node_modules/phaser/dist/phaser.min.js?url';
+import license from '../../node_modules/phaser/LICENSE.md?raw';
+import { generateMixedPhaserHtml } from '../io/exportPhaser';
+import { encodeDataUrl } from '../io/fileIO';
+import { offlineGame3D } from '../three/export3D';
+import touchStyle from '../three/game.css?raw';
+import { mixedIssue, type MixedProject } from './model';
+import sessionSource from './session.js?raw';
+
+let phaserRuntime: Promise<string> | undefined;
+function localPhaser() {
+  phaserRuntime ??= (async () => {
+    const response = await fetch(phaserUrl);
+    if (!response.ok) throw new Error('The bundled Phaser runtime could not load.');
+    const bytes = await new Blob([`/*! ${license} */\n`, await response.blob()]).arrayBuffer();
+    return encodeDataUrl('text/javascript', new Uint8Array(bytes));
+  })().catch((error: unknown) => {
+    phaserRuntime = undefined;
+    throw error;
+  });
+  return phaserRuntime;
+}
+
+const embed = (value: unknown) => JSON.stringify(value).replaceAll('<', '\\u003c');
+
+export async function mixedGameHtml(project: MixedProject) {
+  const issue = mixedIssue(project);
+  if (issue) throw new Error(issue);
+  const { phaser, three, scoreId, hpId, scoreGoal, pickupGoal, hpChange } = project;
+  const ids = [scoreId, hpId];
+  const initial = phaser.variables.filter((v) => ids.includes(v.id)).map((v) => [v.id, v.value]);
+  const phaserStage = (id: string) => ({
+    dimension: '2d', name: phaser.scenes.find((s) => s.id === id)!.name,
+    html: generateMixedPhaserHtml({ ...phaser, settings: { ...phaser.settings, startSceneId: id } }, '__MIXED_PHASER__', ids),
+  });
+  const [runtime, threeHtml] = await Promise.all([localPhaser(), offlineGame3D(three, true)]);
+  const stages = [phaserStage(project.firstScene), { dimension: '3d', name: three.name, html: threeHtml }, phaserStage(project.returnScene)];
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mixed game</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box} body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:#161e2b;color:#fff;font:15px system-ui}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px}
+button{min-height:44px;padding:0 14px} main{position:relative;flex:1;min-height:0} iframe{display:block;width:100%;height:100%;border:0}
+${touchStyle}
+.three-game-hud{z-index:1;justify-content:flex-end} .three-game-hud[hidden]{display:none}
+@media(pointer:fine){.three-game-hud{display:none}}
+</style></head><body><header><strong role="status"></strong><button>Restart game</button></header>
+<main><div class="three-game-hud" hidden><div class="three-game-pad" role="group" aria-label="Touch movement">
+<button data-key="ArrowUp" aria-label="Move up">↑</button><button data-key="ArrowLeft" aria-label="Move left">←</button>
+<button data-key="ArrowDown" aria-label="Move down">↓</button><button data-key="ArrowRight" aria-label="Move right">→</button>
+</div></div></main>
+<script type="module">
+${sessionSource.replaceAll('</script', '<\\/script')}
+const restart = mountMixed(document.querySelector('main'), document.querySelector('strong'),
+  ${embed(stages)}, ${embed({ scoreId, hpId, scoreGoal, pickupGoal, hpChange })}, ${embed(initial)}, ${embed(runtime)});
+document.querySelector('button').addEventListener('click', restart);
+</script></body></html>`;
+}

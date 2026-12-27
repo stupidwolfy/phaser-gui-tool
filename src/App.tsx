@@ -36,9 +36,11 @@ const NUDGE_STEPS: Record<string, { dx: number; dy: number }> = {
   ArrowDown: { dx: 0, dy: 1 },
 };
 
-export default function App({ active, onThree }: {
+export default function App({ active, onThree, onMixed, managed = false }: {
   active: boolean;
-  onThree: (create: boolean) => void;
+  onThree?: (create: boolean) => void;
+  onMixed?: () => void;
+  managed?: boolean;
 }) {
   const isMobile = useIsMobile();
   const gameRef = useRef<Phaser.Game | null>(null);
@@ -63,6 +65,7 @@ export default function App({ active, onThree }: {
   }, [active]);
 
   useEffect(() => {
+    if (managed) return;
     const recovered = draft.restore();
     if (recovered) {
       useEditorStore.getState().loadProject(recovered, null, true);
@@ -78,23 +81,24 @@ export default function App({ active, onThree }: {
       unsubscribe();
       draft.cancel();
     };
-  }, [draft]);
+  }, [draft, managed]);
 
   const discardDraft = useCallback(() => {
-    if (draft.discard()) return true;
+    if (managed || draft.discard()) return true;
     notify('Cannot clear the browser draft. Your current project was kept.');
     return false;
-  }, [draft, notify]);
+  }, [draft, managed, notify]);
 
   // Browsers only honour this prompt when there is unsaved work and the user
   // has interacted with the page — exactly the case we care about.
   useEffect(() => {
+    if (managed) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       if (useEditorStore.getState().dirty) event.preventDefault();
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, []);
+  }, [managed]);
 
   // Serialize file commands (including shortcuts), while still allowing edits.
   const busy = useCallback(() => {
@@ -149,7 +153,7 @@ export default function App({ active, onThree }: {
       destination.current = result.handle;
       useEditorStore.getState().loadProject(result.project, result.fileName);
       setFileStatus('File opened');
-      draft.schedule(result.project);
+      if (!managed) draft.schedule(result.project);
       fitView(gameRef.current);
       notify(`Opened ${result.fileName}`);
     } catch (error) {
@@ -161,7 +165,7 @@ export default function App({ active, onThree }: {
     } finally {
       fileBusy.current = false;
     }
-  }, [busy, notify, discardDraft, draft]);
+  }, [busy, notify, discardDraft, draft, managed]);
 
   const chooser = useRef<HTMLDialogElement>(null);
   const [creating, setCreating] = useState<'project' | 'scene' | null>(null);
@@ -180,7 +184,7 @@ export default function App({ active, onThree }: {
     chooser.current?.close();
     if (!creating || busy()) return;
     if (template === 'threePadRun') {
-      onThree(true);
+      onThree?.(true);
       return;
     }
     if (creating === 'scene') {
@@ -513,7 +517,7 @@ export default function App({ active, onThree }: {
               {label}
             </label>
           ))}
-          {creating === 'project' && (
+          {creating === 'project' && onThree && (
             <label>
               <input type="radio" name="template" checked={template === 'threePadRun'}
                 onChange={() => setTemplate('threePadRun')} />
@@ -522,9 +526,14 @@ export default function App({ active, onThree }: {
           )}
           <button className="btn btn--primary" onClick={create}>Create {creating}</button>
           <button className="btn" onClick={() => chooser.current?.close()}>Cancel</button>
-          {creating === 'project' && (
+          {creating === 'project' && onThree && (
             <button className="btn" onClick={() => { chooser.current?.close(); onThree(false); }}>
               Open or resume 3D editor
+            </button>
+          )}
+          {creating === 'project' && onMixed && (
+            <button className="btn" onClick={() => { chooser.current?.close(); onMixed(); }}>
+              Open or resume mixed scenes
             </button>
           )}
         </dialog>

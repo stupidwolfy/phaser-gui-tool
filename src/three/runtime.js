@@ -229,7 +229,7 @@ function physicsWorld(rapier, project, objects) {
   };
 }
 
-export function mountGame(host, project, models, rapier) {
+export function mountGame(host, project, models, rapier, onScore) {
   const stage = createStage(host);
   stage.setNodes(project.nodes, models);
   const player = stage.objects.get(project.nodes.find((node) => node.role === 'player').id);
@@ -273,6 +273,7 @@ export function mountGame(host, project, models, rapier) {
   function updateScore() {
     const complete = pickups.length > 0 && collected === pickups.length;
     score.textContent = `Score ${collected} / ${pickups.length}${complete ? ' · All collected!' : ''}`;
+    onScore?.(collected);
   }
 
   function releaseInputs() {

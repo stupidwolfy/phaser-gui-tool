@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { useEditorStore } from './core/store';
 import { loadPrefs, savePrefs } from './io/prefs';
+import { connectEditor } from './mixed/editorBridge';
 import './styles/app.css';
 
 function ThreeLoadError({ active, onBack }: { active: boolean; onBack: () => void }) {
@@ -15,6 +16,7 @@ function ThreeLoadError({ active, onBack }: { active: boolean; onBack: () => voi
 }
 
 const ThreeEditor = lazy(() => import('./three/ThreeEditor').catch(() => ({ default: ThreeLoadError })));
+const MixedEditor = lazy(() => import('./mixed/Editor'));
 const modeKey = 'phaser-gui-tool:editor-mode';
 
 function Workspace() {
@@ -24,6 +26,8 @@ function Workspace() {
   });
   const [threeVisited, setThreeVisited] = useState(threeActive);
   const [createRequest, setCreateRequest] = useState(0);
+  const [mixedActive, setMixedActive] = useState(false);
+  const [mixedVisited, setMixedVisited] = useState(false);
 
   function switchMode(three: boolean) {
     setThreeActive(three);
@@ -39,12 +43,20 @@ function Workspace() {
 
   return (
     <>
-      <div className="phaser-workspace" hidden={threeActive}>
-        <App active={!threeActive} onThree={enterThree} />
+      <div className="phaser-workspace" hidden={threeActive || mixedActive}>
+        <App active={!threeActive && !mixedActive} onThree={enterThree} onMixed={() => {
+          setMixedVisited(true);
+          setMixedActive(true);
+        }} />
       </div>
       {threeVisited && (
         <Suspense fallback={threeActive ? <p role="status">Opening Three.js editor…</p> : null}>
-          <ThreeEditor active={threeActive} createRequest={createRequest} onBack={() => switchMode(false)} />
+          <ThreeEditor active={threeActive && !mixedActive} createRequest={createRequest} onBack={() => switchMode(false)} />
+        </Suspense>
+      )}
+      {mixedVisited && (
+        <Suspense fallback={<p role="status">Opening mixed project…</p>}>
+          <MixedEditor active={mixedActive} onBack={() => setMixedActive(false)} />
         </Suspense>
       )}
     </>
@@ -64,12 +76,19 @@ if (!container) throw new Error('Missing #root element');
  * panel once with everything closed and then snap it open a frame later.
  */
 const prefs = loadPrefs();
+const embedded = connectEditor();
 useEditorStore.getState().hydrateSections(prefs.sections.openByDefault, prefs.sections.overrides);
+if (embedded?.dimension === '2d') {
+  useEditorStore.getState().loadProject(embedded.project, null);
+  useEditorStore.subscribe((state, previous) => {
+    if (state.project !== previous.project) embedded.onChange(state.project);
+  });
+}
 
 // A vanilla subscribe, the same channel `EditorScene` uses, because persisting
 // is not a render. Writing on every change needs no debounce the way the draft
 // does: this is fifty bytes at click rate, not a project full of images.
-useEditorStore.subscribe((state, previous) => {
+if (!embedded) useEditorStore.subscribe((state, previous) => {
   if (
     state.sectionsOpenByDefault === previous.sectionsOpenByDefault &&
     state.sectionOverrides === previous.sectionOverrides
@@ -86,6 +105,12 @@ useEditorStore.subscribe((state, previous) => {
 
 createRoot(container).render(
   <StrictMode>
-    <Workspace />
+    {embedded?.dimension === '2d' ? <App active managed /> : embedded?.dimension === '3d' ? (
+      <Suspense fallback={<p role="status">Opening Three.js editor…</p>}>
+        <ThreeEditor active createRequest={0} onBack={embedded.onBack} managed={embedded} />
+      </Suspense>
+    ) : new URLSearchParams(location.search).has('mixed-editor') ? (
+      <p role="alert">The mixed project could not connect to this editor.</p>
+    ) : <Workspace />}
   </StrictMode>,
 );

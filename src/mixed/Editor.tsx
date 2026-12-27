@@ -1,0 +1,213 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { DraftCheckpoint, emptyDraft } from '../io/autosave';
+import { downloadFile } from '../io/fileIO';
+import { NumberField } from '../three/Inspector3D';
+import type { Dimension, EditorConnection } from './editorBridge';
+import { mixedIssue, mixedTemplate, parseMixed, type MixedProject } from './model';
+import './editor.css';
+
+const draftKey = 'phaser-gui-tool:mixed:draft:v1';
+const maxFileBytes = 40 * 1024 * 1024;
+const numberFields = [
+  ['scoreGoal', 'Score to enter 3D', -1e9, 1e9, 1],
+  ['pickupGoal', '3D pickups to return', 1, 250, 1],
+  ['hpChange', 'HP change on return', -1e9, 1e9, 1],
+] as const;
+
+export default function MixedEditor({ active, onBack }: { active: boolean; onBack: () => void }) {
+  const [project, setProject] = useState(mixedTemplate);
+  const current = useRef(project);
+  const past = useRef<MixedProject[]>([]);
+  const future = useRef<MixedProject[]>([]);
+  const [draftStatus, setDraftStatus] = useState(emptyDraft);
+  const [draft] = useState(() => new DraftCheckpoint(setDraftStatus, draftKey, parseMixed, JSON.stringify));
+  const [dirty, setDirty] = useState(false);
+  const [dimension, setDimension] = useState<Dimension | null>(null);
+  const [game, setGame] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const recovered = draft.restore();
+    if (recovered) {
+      current.current = recovered;
+      setProject(recovered);
+      setDirty(true);
+    }
+    return () => draft.cancel();
+  }, [draft]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', beforeUnload);
+    return () => window.removeEventListener('beforeunload', beforeUnload);
+  }, [dirty]);
+
+  function apply(next: MixedProject) {
+    current.current = next;
+    setProject(next);
+    setDirty(true);
+    draft.schedule(next);
+  }
+
+  function edit(patch: Partial<MixedProject>) {
+    const previous = current.current;
+    if (Object.entries(patch).every(([key, value]) => previous[key as keyof MixedProject] === value)) return;
+    past.current = [...past.current.slice(-49), previous];
+    future.current = [];
+    apply({ ...previous, ...patch });
+  }
+
+  function moveHistory(from: MixedProject[], to: MixedProject[]) {
+    const next = from.pop();
+    if (!next) return;
+    to.push(current.current);
+    apply(next);
+  }
+
+  useLayoutEffect(() => {
+    if (!dimension) return;
+    const connect = (child: Window, requested: Dimension): EditorConnection | undefined => {
+      const connected = () => frame.current?.contentWindow === child;
+      if (!connected() || dimension !== requested) return;
+      const onBack = () => { if (connected()) setDimension(null); };
+      return requested === '2d'
+        ? { dimension: requested, project: current.current.phaser, onBack,
+            onChange: (phaser) => { if (connected()) edit({ phaser }); } }
+        : { dimension: requested, project: current.current.three, onBack,
+            onChange: (three) => { if (connected()) edit({ three }); } };
+    };
+    window.connectMixedEditor = connect;
+    return () => { if (window.connectMixedEditor === connect) delete window.connectMixedEditor; };
+  }, [dimension, draft]);
+
+  async function open(file: File) {
+    const baseline = current.current;
+    setBusy(true);
+    try {
+      if (file.size > maxFileBytes) throw new Error('Mixed projects must be 40 MiB or smaller.');
+      const next = parseMixed(await file.text());
+      if (current.current !== baseline) throw new Error('The project changed while reading the file. Try Open again.');
+      if (!draft.discard()) throw new Error('Cannot clear the browser draft. Your current mixed project was kept.');
+      past.current = [];
+      future.current = [];
+      current.current = next;
+      setProject(next);
+      setDirty(false);
+      draft.schedule(next);
+      setNotice(`Opened ${file.name}`);
+    } catch (error) {
+      setNotice(error instanceof SyntaxError ? 'Choose a valid mixed project file.' : (error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function save() {
+    const data = JSON.stringify(project);
+    if (new Blob([data]).size > maxFileBytes) {
+      setNotice('Mixed projects must be 40 MiB or smaller. Reduce the asset library before saving.');
+      return;
+    }
+    downloadFile(data, 'project.mixed.json');
+    setNotice('Download requested. Check your downloads.');
+  }
+
+  async function run(exportFile: boolean) {
+    setBusy(true);
+    setNotice('');
+    try {
+      const { mixedGameHtml } = await import('./export');
+      const html = await mixedGameHtml(project);
+      if (exportFile) {
+        downloadFile(html, 'mixed-game.html', 'text/html');
+        setNotice('Download requested. Check your downloads.');
+      } else setGame(html);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not build the mixed game.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const issue = mixedIssue(project);
+  const { scenes, variables } = project.phaser;
+  const sceneChoices = scenes.map(({ id, name }) => ({ id, name }));
+  const variableChoices = variables.filter(({ value }) => typeof value === 'number');
+  const fields = [
+    ['firstScene', 'First 2D scene', sceneChoices],
+    ['returnScene', 'Return 2D scene', sceneChoices],
+    ['scoreId', 'Shared Score variable', variableChoices],
+    ['hpId', 'Shared HP variable', variableChoices],
+  ] as const;
+  const editorUrl = dimension && `${location.pathname}?mixed-editor=${dimension}`;
+
+  return (
+    <div className="mixed-editor" hidden={!active}>
+      <header className="mixed-editor__toolbar">
+        <h1>Mixed scenes</h1>
+        {dimension ? <button className="btn" onClick={() => setDimension(null)}>Back to route</button> : game ? (
+          <button className="btn" onClick={() => setGame('')}>Stop mixed game</button>
+        ) : <>
+          <button className="btn" disabled={busy} onClick={onBack}>Back to 2D workspace</button>
+          <button className="btn" disabled={busy} onClick={save}>Save mixed project</button>
+          <button className="btn" disabled={busy} onClick={() => {
+            if (!dirty || window.confirm('Replace your current mixed project?')) fileInput.current?.click();
+          }}>Open mixed project</button>
+          <button className="btn" disabled={busy || !past.current.length}
+            onClick={() => moveHistory(past.current, future.current)}>Undo mixed edit</button>
+          <button className="btn" disabled={busy || !future.current.length}
+            onClick={() => moveHistory(future.current, past.current)}>Redo mixed edit</button>
+        </>}
+        <input hidden ref={fileInput} type="file" accept=".json" onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void open(file);
+        }} />
+      </header>
+      {dimension && editorUrl ? (
+        <iframe key={dimension} ref={frame} title={`${dimension.toUpperCase()} scene editor`} src={editorUrl} />
+      ) : game ? (
+        <iframe title="Mixed game" sandbox="allow-scripts" srcDoc={game} />
+      ) : (
+        <main className="mixed-editor__route">
+          <h2>Scene route</h2>
+          <p>{scenes.find((scene) => scene.id === project.firstScene)?.name ?? '2D'} → {project.three.name} → {scenes.find((scene) => scene.id === project.returnScene)?.name ?? '2D'}</p>
+          <div className="mixed-editor__fields">
+            {fields.map(([key, label, choices]) => (
+              <label key={key}>{label}
+                <select value={project[key]} disabled={busy} onChange={(event) => edit({ [key]: event.target.value })}>
+                  {!choices.some(({ id }) => id === project[key]) && <option value={project[key]}>Choose…</option>}
+                  {choices.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              </label>
+            ))}
+            {numberFields.map(([key, label, min, max, step]) => (
+              <NumberField key={`${key}:${project[key]}`} label={label} min={min} max={max} step={step} value={project[key]}
+                onCommit={(value) => {
+                  if (key === 'pickupGoal' && !Number.isInteger(value)) {
+                    setNotice('Use a whole number for the 3D pickup goal.');
+                  } else if (!busy) {
+                    setNotice('');
+                    edit({ [key]: value });
+                  }
+                }} />
+            ))}
+          </div>
+          <div className="mixed-editor__toolbar">
+            <button className="btn" disabled={busy} onClick={() => setDimension('2d')}>Edit 2D scenes</button>
+            <button className="btn" disabled={busy} onClick={() => setDimension('3d')}>Edit 3D scene</button>
+            <button className="btn btn--primary" disabled={busy || !!issue} onClick={() => void run(false)}>Play mixed game</button>
+            <button className="btn" disabled={busy || !!issue} onClick={() => void run(true)}>Export mixed HTML</button>
+          </div>
+          {issue && <p role="alert">{issue}</p>}
+          <p role="status">{busy ? 'Preparing mixed project…' : notice}</p>
+          <small>{draftStatus.message}</small>
+        </main>
+      )}
+    </div>
+  );
+}
