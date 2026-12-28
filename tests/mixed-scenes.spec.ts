@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { test, expect, type FrameLocator, type Page } from '@playwright/test';
 import { EditorPage } from './helpers/editor';
+import { texturedGlb } from './helpers/glb';
 
 const legacyDrafts = ['phaser-gui-tool:draft:v1', 'phaser-gui-tool:three:draft:v1'];
 
@@ -49,10 +50,10 @@ test('mixed editors save and reopen a single draft and project, with undo', asyn
   await (await downloading).saveAs(file);
   const exported = JSON.parse(await readFile(file, 'utf8'));
   expect(exported.format).toBe('phaser-gui-tool-mixed');
-  expect(exported.three.nodes.some((node: { name: string }) => node.name === 'Relay cube')).toBe(true);
+  expect(exported.worlds[0].project.nodes.some((node: { name: string }) => node.name === 'Relay cube')).toBe(true);
   expect(exported.phaser.scenes).toHaveLength(2);
   expect(exported.phaser.scenes[0].children.some((node: { name: string }) => node.name === 'Rectangle')).toBe(true);
-  expect(exported.version).toBe(2);
+  expect(exported.version).toBe(3);
   expect(exported.stages[1].hpChange).toBe(-2);
 
   await health.fill('-4');
@@ -64,26 +65,56 @@ test('mixed editors save and reopen a single draft and project, with undo', asyn
   await expect(health).toHaveValue('-2');
   await expect(page.getByRole('button', { name: 'Undo mixed edit' })).toBeDisabled();
   await expect(page.getByText('Browser draft saved', { exact: false })).toBeVisible();
+  // Recover a v2 checkpoint with actual GLB bytes and references in the old
+  // storage slot, then verify the recovered project is written as v3.
+  const { worlds, stages, ...base } = exported;
+  const bytes = texturedGlb().toString('base64');
+  const legacy = { ...base, version: 2,
+    stages: stages.map(({ worldId: _worldId, ...stage }: Record<string, unknown>) => stage),
+    three: { ...worlds[0].project, assets: [{ id: 'test-glb', name: 'Checkpoint GLB', glb: bytes }] },
+  };
+  legacy.three.nodes = legacy.three.nodes.map((node: { name: string }) =>
+    node.name === 'Relay cube' ? { ...node, kind: 'model', assetId: 'test-glb' } : node);
+  await page.evaluate(draft => localStorage.setItem('phaser-gui-tool:mixed:draft:v1', JSON.stringify(draft)),
+    { ...legacy, draftSavedAt: Date.now() });
   await page.reload();
   await openMixed(page, isMobile);
   await expect(page.getByText('Recovered browser draft', { exact: false })).toBeVisible();
   await expect(health).toHaveValue('-2');
   await page.getByRole('button', { name: 'Edit 3D scene' }).click();
   await expect(three.getByText('Relay cube', { exact: true })).toBeVisible();
+  await expect(three.getByText('Loading models…')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back to route' }).click();
+  const migratedDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save mixed project' }).click();
+  const migrated = JSON.parse(await readFile(await (await migratedDownload).path(), 'utf8'));
+  expect(migrated.version).toBe(3);
+  expect(migrated.stages[1].worldId).toBe(migrated.worlds[0].id);
+  expect(migrated.worlds[0].project).toEqual(legacy.three);
   expect(await drafts()).toEqual(before);
 });
 
-for (const revisit of [false, true]) test(`real mixed Play and offline HTML hand off Score and HP and restart (${revisit ? 'five stages' : 'legacy'})`, async ({ page, context, isMobile }, info) => {
+for (const mode of ['v1', 'v2 repeat', 'distinct worlds']) test(`real mixed Play and offline HTML hand off Score and HP and restart (${mode})`, async ({ page, context, isMobile }, info) => {
+  const revisit = mode !== 'v1';
+  const distinct = mode === 'distinct worlds';
   test.slow();
   await context.addInitScript(() => {
     const hud: Record<string, number> = {};
     Object.assign(window, { hud });
+    const pickupUpdates: number[] = [];
+    Object.assign(window, { pickupUpdates });
+    window.addEventListener('message', ({ data }) => {
+      if (data?.kind === 'pickups') pickupUpdates.push(data.value);
+    });
     const inputs: string[] = [];
     Object.assign(window, { inputs });
     for (const type of ['keydown', 'keyup', 'touchstart', 'touchend', 'touchcancel', 'pointerdown', 'pointerup', 'pointercancel', 'blur', 'focus']) {
       window.addEventListener(type, (event) => {
         const node = event.target as HTMLElement;
-        inputs.push(`${Math.round(performance.now())} ${event.type} ${(event as PointerEvent).pointerType ?? ''} ${(event as KeyboardEvent).key ?? node.getAttribute?.('aria-label') ?? node.tagName}`);
+        const point = event instanceof TouchEvent ? event.changedTouches[0] : event instanceof PointerEvent ? event : undefined;
+        const target = (event as KeyboardEvent).key ?? node.getAttribute?.('aria-label') ?? node.tagName;
+        const coordinates = point ? ` (${point.clientX}, ${point.clientY})` : '';
+        inputs.push(`${Math.round(performance.now())} ${event.type} ${(event as PointerEvent).pointerType ?? ''} ${target}${coordinates}`);
       }, true);
     }
     const draw = CanvasRenderingContext2D.prototype.fillText;
@@ -114,14 +145,37 @@ for (const revisit of [false, true]) test(`real mixed Play and offline HTML hand
     const change = group(4).getByLabel('HP change on return');
     await change.fill('2');
     await change.press('Enter');
+    if (distinct) {
+      await button('Add 3D world').click();
+      await button('Edit 3D scene').click();
+      const author = page.frameLocator('[title="3D scene editor"]');
+      await author.getByRole('textbox', { name: 'Project name' }).fill('North Yard');
+      await author.getByRole('list', { name: 'Scene objects' }).getByRole('button', { name: /^Collectible/ }).nth(1).click();
+      if (isMobile) await author.getByRole('button', { name: 'Inspector', exact: true }).click();
+      const x = author.getByRole('spinbutton', { name: 'Position X' });
+      await x.fill('-4.5');
+      await x.press('Enter');
+      await button('Back to route').click();
+      await group(4).getByLabel('3D world').selectOption({ label: 'North Yard' });
+      await group(4).getByLabel('Pickups to advance').selectOption('2');
+    }
   }
   const saving = page.waitForEvent('download');
   await button('Save mixed project').click();
   const archive = JSON.parse(await readFile(await (await saving).path(), 'utf8'));
-  const { stages, ...base } = archive;
+  const { stages, worlds, ...base } = archive;
   expect(new Set(stages.map((stage: { id: string }) => stage.id)).size).toBe(revisit ? 5 : 3);
-  const data = revisit ? archive : { ...base, version: 1, firstScene: stages[0].sceneId,
-    returnScene: stages[2].sceneId, scoreGoal: 10, pickupGoal: 1, hpChange: -1 };
+  const legacy = { ...base, three: worlds[0].project };
+  const data = distinct ? archive : revisit
+    ? { ...legacy, version: 2, stages: stages.map(({ worldId: _worldId, ...stage }: Record<string, unknown>) => stage) }
+    : { ...legacy, version: 1, firstScene: stages[0].sceneId,
+        returnScene: stages[2].sceneId, scoreGoal: 10, pickupGoal: 1, hpChange: -1 };
+  if (distinct) {
+    expect(stages[1].worldId).toBe(worlds[0].id);
+    expect(stages[3].worldId).toBe(worlds[1].id);
+    expect(worlds[0].project.nodes.find((n: { id: string }) => n.id === 'coin-b').position[0]).toBe(-2);
+    expect(worlds[1].project.nodes.find((n: { id: string }) => n.id === 'coin-b').position[0]).toBe(-4.5);
+  }
   if (revisit) {
     await group(5).getByText('Remove stage').click();
     page.once('dialog', dialog => void dialog.accept());
@@ -130,6 +184,14 @@ for (const revisit of [false, true]) test(`real mixed Play and offline HTML hand
   await button('Open mixed project').click();
   await (await opening).setFiles({ name: 'relay.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
   await expect(page.getByText('Opened relay.json')).toBeVisible();
+  if (distinct) {
+    await expect(page.getByText('Browser draft saved', { exact: false })).toBeVisible();
+    await page.reload();
+    await openMixed(page, isMobile);
+    await expect(page.getByText('Recovered browser draft', { exact: false })).toBeVisible();
+    await expect(group(4).getByLabel('3D world')).toHaveValue(worlds[1].id);
+    await expect(group(4).getByLabel('Pickups to advance')).toHaveValue('2');
+  }
   await button('Play mixed game').click();
 
   async function roundTrip(host: Page, game: Page | FrameLocator) {
@@ -141,11 +203,14 @@ for (const revisit of [false, true]) test(`real mixed Play and offline HTML hand
     await expect.poll(hud).toEqual({ Score: 0, HP: 3 });
     const first = await game.locator('main > iframe').elementHandle();
     const canvas = stage.locator('canvas');
-    const { x, y, width, height } = (await canvas.boundingBox())!;
-    if (cdp) await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart', touchPoints: [{ x: x + width * 243 / 960, y: y + height * 378 / 540 }],
-    });
-    else {
+    const box = (await canvas.boundingBox())!;
+    const { x, y, width, height } = box;
+    const touchPoint = { x: x + width * 243 / 960, y: y + height * 378 / 540 };
+    if (cdp) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart', touchPoints: [touchPoint],
+      });
+    } else {
       await canvas.click({ position: { x: width / 2, y: height / 2 } });
       await host.keyboard.down('ArrowRight');
     }
@@ -153,6 +218,20 @@ for (const revisit of [false, true]) test(`real mixed Play and offline HTML hand
       await expect(status).toHaveText('Pad Run 3D · Score 10 · HP 4', { timeout: 20_000 });
       expect(await first?.evaluate((node) => node.isConnected)).toBe(false);
       await expect(game.locator('main > iframe')).toHaveCount(1);
+    } catch (error) {
+      const frames = await Promise.allSettled([canvas, status, host.locator('body')].map(target => target.evaluate(el => ({
+        inputs: (window as Window & { inputs?: string[] }).inputs,
+        rect: el.getBoundingClientRect().toJSON(),
+        viewport: { width: innerWidth, height: innerHeight, scale: visualViewport?.scale },
+        touchSupport: {
+          maxTouchPoints: navigator.maxTouchPoints,
+          touchHandler: 'ontouchstart' in document.documentElement,
+        },
+      }))));
+      await info.attach('Phaser input', {
+        body: JSON.stringify({ box, touchPoint, frames }, null, 2), contentType: 'application/json',
+      });
+      throw error;
     } finally {
       if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       else await host.keyboard.up('ArrowRight');
@@ -160,6 +239,8 @@ for (const revisit of [false, true]) test(`real mixed Play and offline HTML hand
     for (let visit = 0; visit < (revisit ? 2 : 1); visit++) {
       const second = await game.locator('main > iframe').elementHandle();
       await expect(stage.getByText('Score 0 / 5', { exact: true })).toBeVisible();
+      const pickupUpdates = () => status.evaluate(() => (window as Window & { pickupUpdates?: number[] }).pickupUpdates ?? []);
+      const updatesBeforeMove = distinct && visit === 1 ? (await pickupUpdates()).length : 0;
       const up = (cdp ? game : stage).getByRole('button', { name: 'Move up', exact: true });
       if (cdp) {
         // Wait for Chromium's hit target to be actionable before sending a
@@ -172,8 +253,10 @@ for (const revisit of [false, true]) test(`real mixed Play and offline HTML hand
       } else await host.keyboard.down('ArrowUp');
       try {
         const next = !revisit ? 'Home · Score 11 · HP 3' :
-          visit === 0 ? 'Pad Run 3D · Score 11 · HP 3' : 'Home · Score 12 · HP 5';
+          visit === 0 ? `${distinct ? 'North Yard' : 'Pad Run 3D'} · Score 11 · HP 3` : 'Home · Score 12 · HP 5';
         await expect(status).toHaveText(next, { timeout: 20_000 });
+        if (distinct && visit === 1)
+          expect((await pickupUpdates()).slice(updatesBeforeMove).filter(count => count > 0)).toEqual([1, 2]);
         expect(await second?.evaluate((node) => node.isConnected)).toBe(false);
         await expect(game.locator('main > iframe')).toHaveCount(1);
         if (!revisit) await expect.poll(hud).toEqual({ Score: 11, HP: 3 });
@@ -241,5 +324,18 @@ test('mixed route rejects duplicate stage IDs and lets authors repair missing bi
   await expect(page.getByRole('alert')).toContainText('Stage 2');
   await expect(page.getByRole('button', { name: 'Export mixed HTML' })).toBeDisabled();
   await page.getByLabel('Pickups to advance').selectOption('1');
+  await expect(play).toBeEnabled();
+
+  await page.getByRole('button', { name: 'Duplicate 3D world' }).click();
+  await expect(page.getByLabel('World to edit').locator('option:checked')).toHaveText('Pad Run 3D copy');
+  await page.getByLabel('World to edit').selectOption({ label: 'Pad Run 3D' });
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Remove 3D world' }).click();
+  await expect(page.getByRole('alert')).toContainText('Stage 2 needs a 3D world');
+  await page.getByRole('button', { name: 'Undo mixed edit' }).click();
+  await expect(play).toBeEnabled();
+  await page.getByRole('button', { name: 'Redo mixed edit' }).click();
+  await expect(play).toBeDisabled();
+  await page.getByRole('group', { name: /Stage 2/ }).getByLabel('3D world').selectOption({ label: 'Pad Run 3D copy' });
   await expect(play).toBeEnabled();
 });

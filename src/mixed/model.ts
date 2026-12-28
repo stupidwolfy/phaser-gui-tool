@@ -5,15 +5,22 @@ import { parseProject } from '../io/fileIO';
 import { padRun3D, parseProject3D, playIssue, type Project3D } from '../three/model';
 
 export const MAX_STAGES = 8;
+export const MAX_WORLDS = 8;
+const legacyWorldId = 'original-world';
 export type Stage =
   | { id: string; dimension: '2d'; sceneId: string; watch: 'score' | 'hp'; goal: number }
-  | { id: string; dimension: '3d'; pickupGoal: number; hpChange: number };
+  | { id: string; dimension: '3d'; worldId: string; pickupGoal: number; hpChange: number };
+
+export interface World {
+  id: string;
+  project: Project3D;
+}
 
 export interface MixedProject {
   format: 'phaser-gui-tool-mixed';
-  version: 2;
+  version: 3;
   phaser: Project;
-  three: Project3D;
+  worlds: World[];
   scoreId: string;
   hpId: string;
   stages: Stage[];
@@ -23,8 +30,8 @@ export function twoStage(sceneId: string, goal = 10): Stage {
   return { id: newId(), dimension: '2d', sceneId, watch: 'score', goal };
 }
 
-export function threeStage(pickupGoal = 1, hpChange = -1): Stage {
-  return { id: newId(), dimension: '3d', pickupGoal, hpChange };
+export function threeStage(worldId: string, pickupGoal = 1, hpChange = -1): Stage {
+  return { id: newId(), dimension: '3d', worldId, pickupGoal, hpChange };
 }
 
 export function mixedTemplate(): MixedProject {
@@ -53,9 +60,9 @@ export function mixedTemplate(): MixedProject {
   }];
   phaser.scenes.push(returned);
   return {
-    format: 'phaser-gui-tool-mixed', version: 2, phaser, three: padRun3D(),
+    format: 'phaser-gui-tool-mixed', version: 3, phaser, worlds: [{ id: legacyWorldId, project: padRun3D() }],
     scoreId: score.id, hpId: hp.id,
-    stages: [twoStage(firstScene), threeStage(), twoStage(returned.id)],
+    stages: [twoStage(firstScene), threeStage(legacyWorldId), twoStage(returned.id)],
   };
 }
 
@@ -63,14 +70,14 @@ function validStage(stage: Stage) {
   if (!stage || typeof stage.id !== 'string' || !stage.id.trim()) return false;
   if (stage.dimension === '2d') return typeof stage.sceneId === 'string' &&
     (stage.watch === 'score' || stage.watch === 'hp') && Number.isFinite(stage.goal);
-  return stage.dimension === '3d' && Number.isSafeInteger(stage.pickupGoal) &&
+  return stage.dimension === '3d' && typeof stage.worldId === 'string' && Number.isSafeInteger(stage.pickupGoal) &&
     stage.pickupGoal > 0 && Number.isFinite(stage.hpChange);
 }
 
 export function parseMixed(raw: string): MixedProject {
   const doc = JSON.parse(raw);
-  if (doc?.format !== 'phaser-gui-tool-mixed' || (doc.version !== 1 && doc.version !== 2))
-    throw new Error('Choose a mixed project file (version 1 or 2).');
+  if (doc?.format !== 'phaser-gui-tool-mixed' || ![1, 2, 3].includes(doc.version))
+    throw new Error('Choose a mixed project file (version 1, 2, or 3).');
   const { scoreId, hpId } = doc;
   if (typeof scoreId !== 'string' || typeof hpId !== 'string') throw new Error('Invalid shared variable IDs.');
   let stages: Stage[] = doc.stages;
@@ -78,27 +85,34 @@ export function parseMixed(raw: string): MixedProject {
     const { firstScene, returnScene, scoreGoal, pickupGoal, hpChange } = doc;
     if (!Number.isFinite(scoreGoal) || !Number.isFinite(pickupGoal) || !Number.isFinite(hpChange))
       throw new Error('Invalid Dimension Relay goals or HP change.');
-    stages = [twoStage(firstScene, scoreGoal), threeStage(pickupGoal, hpChange), twoStage(returnScene)];
+    stages = [twoStage(firstScene, scoreGoal), threeStage(legacyWorldId, pickupGoal, hpChange), twoStage(returnScene)];
+  } else if (doc.version === 2 && Array.isArray(stages)) {
+    stages = stages.map(s => s?.dimension === '3d' ? { ...s, worldId: legacyWorldId } : s);
   }
   if (!Array.isArray(stages) || !stages.length || stages.length > MAX_STAGES ||
       !stages.every(validStage) || new Set(stages.map(s => s.id)).size !== stages.length)
     throw new Error(`Use 1–${MAX_STAGES} stages with unique IDs, numeric goals and positive whole pickup counts.`);
+  const worlds: World[] = doc.version === 3 ? doc.worlds : [{ id: legacyWorldId, project: doc.three }];
+  if (!Array.isArray(worlds) || worlds.length > MAX_WORLDS ||
+      !worlds.every(world => typeof world?.id === 'string' && world.id.trim()) ||
+      new Set(worlds.map(world => world.id)).size !== worlds.length)
+    throw new Error(`Use up to ${MAX_WORLDS} 3D worlds with unique IDs.`);
   return {
-    format: doc.format, version: 2, stages, scoreId, hpId,
-    phaser: parseProject(JSON.stringify(doc.phaser)), three: parseProject3D(JSON.stringify(doc.three)),
+    format: doc.format, version: 3, stages, scoreId, hpId,
+    phaser: parseProject(JSON.stringify(doc.phaser)),
+    worlds: worlds.map(({ id, project }) => ({ id, project: parseProject3D(JSON.stringify(project)) })),
   };
 }
 
 // Allow unfinished routes to be saved and repaired after scene or variable deletion.
 export function mixedIssue(project: MixedProject) {
-  const { phaser, stages, scoreId, hpId, three } = project;
+  const { phaser, stages, scoreId, hpId, worlds } = project;
   if (scoreId === hpId || ![scoreId, hpId].every(id => {
     const matches = phaser.variables.filter(v => v.id === id);
     return matches.length === 1 && Number.isFinite(matches[0].value);
   })) return 'Choose two distinct numeric 2D variables for Score and HP.';
   if (stages.at(-1)?.dimension !== '2d') return 'End the route with a 2D scene.';
   if (!stages.some(s => s.dimension === '3d')) return 'Add a 3D visit to the route.';
-  const pickups = three.nodes.filter(node => node.role === 'collectible').length;
   for (const [i, stage] of stages.entries()) {
     const previous = stages[i - 1];
     if (stage.dimension === '2d') {
@@ -107,9 +121,14 @@ export function mixedIssue(project: MixedProject) {
       if (previous?.dimension === '2d' && previous.sceneId === stage.sceneId)
         return `Choose a different scene for stage ${i + 1} or remove the repeated stage.`;
     } else {
-      if (previous?.dimension === '3d') return 'Separate consecutive 3D visits with a 2D scene.';
+      const world = worlds.find(({ id }) => id === stage.worldId);
+      if (!world) return `Stage ${i + 1} needs a 3D world. Choose one or remove the visit.`;
+      if (previous?.dimension === '3d' && previous.worldId === stage.worldId)
+        return `Choose a different world for stage ${i + 1} or separate these visits with a 2D scene.`;
+      const issue = playIssue(world.project);
+      if (issue) return `Stage ${i + 1} · ${world.project.name}. ${issue}`;
+      const pickups = world.project.nodes.filter(node => node.role === 'collectible').length;
       if (pickups < stage.pickupGoal) return `Stage ${i + 1} has only ${pickups} collectibles. Lower its goal or add pickups.`;
     }
   }
-  return playIssue(three);
 }

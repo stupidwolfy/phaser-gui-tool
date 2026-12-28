@@ -42,13 +42,19 @@ After either shared variable changes, the session checks whether the selected
 Score or HP has reached that stage's minimum. A scene-start rule can advance
 the route immediately. The last stage must be 2D and has no outgoing condition.
 
-Each visit to the same 3D world starts fresh. Set its pickup goal and the HP
-change applied on departure. Include at least one 3D visit and avoid adjacent
-copies of the same scene. For example, append a 3D visit and another Home
-stage to Dimension Relay. Set the first Home threshold to 11 so its bonus
-takes you back into 3D. Only Score and HP travel between stages. Restart
-resets both. Version 1 files and drafts open as three stages and save as
-version 2. Branching and shared saves across runs are outside this format.
+Under **3D worlds**, add or duplicate a world, choose one to edit, and rename
+it in the 3D editor's **Project name** field. Each world owns its scene and
+asset library. Select a world, pickup goal, and HP change for each 3D visit.
+Removing a world leaves its visits marked for repair. Use Undo to restore it,
+or select another world for those visits.
+
+Each visit starts with fresh pickups, even when it returns to a previously
+visited world. Offline HTML includes each visited world once. Only Score and
+HP travel between stages, and restarting resets both. Version 1 and 2 files
+and browser drafts open with their existing visits tied to the original world
+and save as version 3. Projects support up to eight worlds and the existing
+40 MiB mixed file limit. Branching and shared saves across runs are outside
+this format.
 
 ## Experimental Three.js editor
 
