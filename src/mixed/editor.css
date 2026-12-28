@@ -34,3 +34,5 @@
 .mixed-stage .mixed-editor__toolbar { padding-bottom: 0; }
 .mixed-editor__fields label { min-width: 0; }
 .mixed-editor__fields :is(select, input) { min-height: 44px; min-width: 0; }
+.mixed-shared-variables label { display: flex; align-items: center; gap: 8px; }
+.mixed-shared-variables input { width: auto; min-height: 0; }

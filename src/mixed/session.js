@@ -6,14 +6,14 @@ export function mountMixed(host, status, documents, route, initial, phaser) {
   let index;
   let stage;
   let values;
-  const ids = [route.scoreId, route.hpId];
+  const ids = route.labels.map(([id]) => id);
   const touchHud = host.querySelector('.three-game-hud');
   const coarsePointer = matchMedia('(pointer: coarse)');
   const pointers = new Map();
 
   const scriptJSON = (value) => JSON.stringify(value).replaceAll('<', '\\u003c');
   function showStatus() {
-    status.textContent = `${stage.name} · Score ${values[route.scoreId]} · HP ${values[route.hpId]}`;
+    status.textContent = [stage.name, ...route.labels.map(([id, label]) => `${label} ${values[id]}`)].join(' · ');
   }
 
   function enter(next) {
@@ -98,12 +98,16 @@ export function mountMixed(host, status, documents, route, initial, phaser) {
     if (stage.dimension !== '3d' && kind === 'variables' && value && ids.every((id) => Number.isFinite(value[id]))) {
       values = Object.fromEntries(ids.map((id) => [id, value[id]]));
       // As in v1, test the committed snapshot after a shared variable change.
-      const watched = stage.watch === 'hp' ? route.hpId : route.scoreId;
-      if (index + 1 < route.visits.length && values[watched] >= stage.goal) enter(index + 1);
+      if (index + 1 < route.visits.length && values[stage.watchId] >= stage.goal) enter(index + 1);
       else showStatus();
     } else if (stage.dimension === '3d' && kind === 'pickups' && Number.isInteger(value)) {
       if (value >= stage.pickupGoal) {
-        values[route.hpId] += stage.hpChange;
+        const next = values[stage.changeId] + stage.delta;
+        if (!Number.isFinite(next)) {
+          status.textContent = 'The shared variable change is outside the numeric range. Restart to try again.';
+          return;
+        }
+        values[stage.changeId] = next;
         enter(index + 1);
       } else touchHud.hidden = false;
     }
