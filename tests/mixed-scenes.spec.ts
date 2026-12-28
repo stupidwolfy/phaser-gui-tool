@@ -3,8 +3,17 @@ import { pathToFileURL } from 'node:url';
 import { test, expect, type FrameLocator, type Page } from '@playwright/test';
 import { EditorPage } from './helpers/editor';
 import { texturedGlb } from './helpers/glb';
+import type { MixedProject } from '../src/mixed/model';
 
 const legacyDrafts = ['phaser-gui-tool:draft:v1', 'phaser-gui-tool:three:draft:v1'];
+
+function legacyStages(project: MixedProject, keepWorldId: boolean) {
+  return project.stages.map(stage => stage.dimension === '2d'
+    ? { id: stage.id, dimension: stage.dimension, sceneId: stage.sceneId, goal: stage.goal,
+        watch: stage.watchId === project.hpId ? 'hp' : 'score' }
+    : { id: stage.id, dimension: stage.dimension, pickupGoal: stage.pickupGoal, hpChange: stage.delta,
+        ...(keepWorldId && { worldId: stage.worldId }) });
+}
 
 async function openMixed(page: Page, mobile: boolean) {
   const editor = await EditorPage.open(page, mobile);
@@ -53,8 +62,9 @@ test('mixed editors save and reopen a single draft and project, with undo', asyn
   expect(exported.worlds[0].project.nodes.some((node: { name: string }) => node.name === 'Relay cube')).toBe(true);
   expect(exported.phaser.scenes).toHaveLength(2);
   expect(exported.phaser.scenes[0].children.some((node: { name: string }) => node.name === 'Rectangle')).toBe(true);
-  expect(exported.version).toBe(3);
-  expect(exported.stages[1].hpChange).toBe(-2);
+  expect(exported.version).toBe(4);
+  expect(exported.stages[1].delta).toBe(-2);
+  expect(exported.stages[1].changeId).toBe(exported.hpId);
 
   await health.fill('-4');
   await health.press('Enter');
@@ -66,11 +76,11 @@ test('mixed editors save and reopen a single draft and project, with undo', asyn
   await expect(page.getByRole('button', { name: 'Undo mixed edit' })).toBeDisabled();
   await expect(page.getByText('Browser draft saved', { exact: false })).toBeVisible();
   // Recover a v2 checkpoint with actual GLB bytes and references in the old
-  // storage slot, then verify the recovered project is written as v3.
-  const { worlds, stages, ...base } = exported;
+  // storage slot, then verify the recovered project is written as v4.
+  const { worlds, ...base } = exported;
   const bytes = texturedGlb().toString('base64');
   const legacy = { ...base, version: 2,
-    stages: stages.map(({ worldId: _worldId, ...stage }: Record<string, unknown>) => stage),
+    stages: legacyStages(exported, false),
     three: { ...worlds[0].project, assets: [{ id: 'test-glb', name: 'Checkpoint GLB', glb: bytes }] },
   };
   legacy.three.nodes = legacy.three.nodes.map((node: { name: string }) =>
@@ -88,15 +98,16 @@ test('mixed editors save and reopen a single draft and project, with undo', asyn
   const migratedDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Save mixed project' }).click();
   const migrated = JSON.parse(await readFile(await (await migratedDownload).path(), 'utf8'));
-  expect(migrated.version).toBe(3);
+  expect(migrated.version).toBe(4);
   expect(migrated.stages[1].worldId).toBe(migrated.worlds[0].id);
   expect(migrated.worlds[0].project).toEqual(legacy.three);
   expect(await drafts()).toEqual(before);
 });
 
-for (const mode of ['v1', 'v2 repeat', 'distinct worlds']) test(`real mixed Play and offline HTML hand off Score and HP and restart (${mode})`, async ({ page, context, isMobile }, info) => {
-  const revisit = mode !== 'v1';
+for (const mode of ['v1', 'v2 repeat', 'distinct worlds', 'additional variable']) test(`real mixed Play and offline HTML hand off shared variables and restart (${mode})`, async ({ page, context, isMobile }, info) => {
   const distinct = mode === 'distinct worlds';
+  const revisit = mode === 'v2 repeat' || distinct;
+  const extra = mode === 'additional variable';
   test.slow();
   await context.addInitScript(() => {
     const hud: Record<string, number> = {};
@@ -128,6 +139,43 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds']) test(`real mixed Play
   await openMixed(page, isMobile);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const group = (i: number) => page.getByRole('group', { name: new RegExp('Stage ' + i) });
+  if (extra) {
+    const boosts = page.getByRole('checkbox', { name: 'Boosts', exact: true });
+    await boosts.check();
+    await button('Undo mixed edit').click();
+    await expect(boosts).not.toBeChecked();
+    await button('Redo mixed edit').click();
+    await expect(boosts).toBeChecked();
+    await group(1).getByLabel('Advance when').selectOption({ label: 'Boosts' });
+    const threshold = group(1).getByLabel('At least');
+    await threshold.fill('1');
+    await threshold.press('Enter');
+    await group(2).getByLabel('Variable to change on completion').selectOption({ label: 'Boosts' });
+    const change = group(2).getByLabel('Change by');
+    await change.fill('2');
+    await change.press('Enter');
+    await button('Edit 2D scenes').click();
+    const author = page.frameLocator('[title="2D scene editor"]');
+    if (isMobile) await author.getByRole('button', { name: 'Scene', exact: true }).click();
+    await author.getByRole('button', { name: 'Switch to Home' }).click();
+    if (isMobile) await author.getByRole('button', { name: 'Properties', exact: true }).click();
+    const variables = author.getByRole('button', { name: 'Variables', exact: true });
+    if (await variables.getAttribute('aria-expanded') === 'false') await variables.click();
+    const score = author.getByLabel('Variable 1 starts at', { exact: true });
+    await score.fill('-10');
+    await score.press('Enter');
+    const rules = author.getByRole('button', { name: 'Rules', exact: true });
+    if (await rules.getAttribute('aria-expanded') === 'false') await rules.click();
+    const rule = author.getByTitle('Edit Home bonus');
+    await rule.click();
+    await author.getByTitle('Add a check to rule 1').click();
+    await author.locator('label.field:has(> .field__label:text-is("Rule 1 check 1")) select')
+      .selectOption({ label: 'Boosts' });
+    const value = author.getByLabel('Rule 1 check 1 value', { exact: true });
+    await value.fill('3');
+    await value.press('Enter');
+    await button('Back to route').click();
+  }
   if (revisit) {
     await button('Add 2D stage').click();
     await group(4).getByLabel('Scene').selectOption({ index: 1 });
@@ -138,7 +186,7 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds']) test(`real mixed Play
     await button('Undo mixed edit').click();
     await expect(button('Play mixed game')).toBeDisabled();
     await button('Redo mixed edit').click();
-    await group(3).getByLabel('Advance when').selectOption('hp');
+    await group(3).getByLabel('Advance when').selectOption({ label: 'HP' });
     const goal = group(3).getByLabel('At least');
     await goal.fill('3');
     await goal.press('Enter');
@@ -166,8 +214,8 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds']) test(`real mixed Play
   const { stages, worlds, ...base } = archive;
   expect(new Set(stages.map((stage: { id: string }) => stage.id)).size).toBe(revisit ? 5 : 3);
   const legacy = { ...base, three: worlds[0].project };
-  const data = distinct ? archive : revisit
-    ? { ...legacy, version: 2, stages: stages.map(({ worldId: _worldId, ...stage }: Record<string, unknown>) => stage) }
+  const data = extra ? archive : distinct ? { ...archive, version: 3, stages: legacyStages(archive, true) } : revisit
+    ? { ...legacy, version: 2, stages: legacyStages(archive, false) }
     : { ...legacy, version: 1, firstScene: stages[0].sceneId,
         returnScene: stages[2].sceneId, scoreGoal: 10, pickupGoal: 1, hpChange: -1 };
   if (distinct) {
@@ -176,14 +224,18 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds']) test(`real mixed Play
     expect(worlds[0].project.nodes.find((n: { id: string }) => n.id === 'coin-b').position[0]).toBe(-2);
     expect(worlds[1].project.nodes.find((n: { id: string }) => n.id === 'coin-b').position[0]).toBe(-4.5);
   }
-  if (revisit) {
-    await group(5).getByText('Remove stage').click();
+  if (revisit || extra) {
+    if (revisit) await group(5).getByText('Remove stage').click();
     page.once('dialog', dialog => void dialog.accept());
   }
   const opening = page.waitForEvent('filechooser');
   await button('Open mixed project').click();
   await (await opening).setFiles({ name: 'relay.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
   await expect(page.getByText('Opened relay.json')).toBeVisible();
+  if (extra) {
+    await expect(group(1).getByLabel('Advance when').locator('option:checked')).toHaveText('Boosts');
+    await expect(group(2).getByLabel('Change by')).toHaveValue('2');
+  }
   if (distinct) {
     await expect(page.getByText('Browser draft saved', { exact: false })).toBeVisible();
     await page.reload();
@@ -199,8 +251,10 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds']) test(`real mixed Play
     const status = game.getByRole('status');
     const cdp = isMobile ? await context.newCDPSession(host) : null;
     const hud = () => stage.locator('canvas').evaluate(() => (window as Window & { hud?: object }).hud);
-    await expect(status).toHaveText('PadRun · Score 0 · HP 3');
-    await expect.poll(hud).toEqual({ Score: 0, HP: 3 });
+    const startScore = extra ? -10 : 0;
+    const startingStatus = `PadRun · Score ${startScore} · HP 3` + (extra ? ' · Boosts 0' : '');
+    await expect(status).toHaveText(startingStatus);
+    await expect.poll(hud).toEqual({ Score: startScore, HP: 3 });
     const first = await game.locator('main > iframe').elementHandle();
     const canvas = stage.locator('canvas');
     const box = (await canvas.boundingBox())!;
@@ -215,7 +269,7 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds']) test(`real mixed Play
       await host.keyboard.down('ArrowRight');
     }
     try {
-      await expect(status).toHaveText('Pad Run 3D · Score 10 · HP 4', { timeout: 20_000 });
+      await expect(status).toHaveText(`Pad Run 3D · Score ${startScore + 10} · HP 4` + (extra ? ' · Boosts 1' : ''), { timeout: 20_000 });
       expect(await first?.evaluate((node) => node.isConnected)).toBe(false);
       await expect(game.locator('main > iframe')).toHaveCount(1);
     } catch (error) {
@@ -252,14 +306,14 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds']) test(`real mixed Play
         });
       } else await host.keyboard.down('ArrowUp');
       try {
-        const next = !revisit ? 'Home · Score 11 · HP 3' :
+        const next = extra ? 'Home · Score 1 · HP 4 · Boosts 3' : !revisit ? 'Home · Score 11 · HP 3' :
           visit === 0 ? `${distinct ? 'North Yard' : 'Pad Run 3D'} · Score 11 · HP 3` : 'Home · Score 12 · HP 5';
         await expect(status).toHaveText(next, { timeout: 20_000 });
         if (distinct && visit === 1)
           expect((await pickupUpdates()).slice(updatesBeforeMove).filter(count => count > 0)).toEqual([1, 2]);
         expect(await second?.evaluate((node) => node.isConnected)).toBe(false);
         await expect(game.locator('main > iframe')).toHaveCount(1);
-        if (!revisit) await expect.poll(hud).toEqual({ Score: 11, HP: 3 });
+        if (!revisit) await expect.poll(hud).toEqual({ Score: startScore + 11, HP: extra ? 4 : 3 });
         else if (visit === 1) await expect.poll(hud).toEqual({ Score: 12, HP: 5 });
       } catch (error) {
         const events = (selector: Element) => ({
@@ -277,8 +331,8 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds']) test(`real mixed Play
     }
     await cdp?.detach();
     await game.getByRole('button', { name: 'Restart game' }).click();
-    await expect(status).toHaveText('PadRun · Score 0 · HP 3');
-    await expect.poll(hud).toEqual({ Score: 0, HP: 3 });
+    await expect(status).toHaveText(startingStatus);
+    await expect.poll(hud).toEqual({ Score: startScore, HP: 3 });
   }
 
   await roundTrip(page, page.frameLocator('[title="Mixed game"]'));
@@ -337,5 +391,40 @@ test('mixed route rejects duplicate stage IDs and lets authors repair missing bi
   await page.getByRole('button', { name: 'Redo mixed edit' }).click();
   await expect(play).toBeDisabled();
   await page.getByRole('group', { name: /Stage 2/ }).getByLabel('3D world').selectOption({ label: 'Pad Run 3D copy' });
+  await expect(play).toBeEnabled();
+
+  const boosts = archive.phaser.variables.find((variable: { name: string }) => variable.name === 'Boosts');
+  archive.stages[0].sceneId = archive.phaser.scenes[0].id;
+  archive.stages[1].pickupGoal = 1;
+  archive.sharedIds = [boosts.id, boosts.id];
+  page.once('dialog', dialog => void dialog.accept());
+  await open();
+  await expect(page.getByRole('alert')).toContainText('duplicate selection');
+  await expect(play).toBeDisabled();
+  await page.getByRole('checkbox', { name: 'Boosts', exact: true }).uncheck();
+  await expect(play).toBeEnabled();
+
+  archive.sharedIds = [boosts.id];
+  archive.stages[0].watchId = boosts.id;
+  boosts.value = 'text';
+  page.once('dialog', dialog => void dialog.accept());
+  await open();
+  await expect(page.getByRole('alert')).toContainText('missing or non-numeric');
+  await expect(page.getByRole('checkbox', { name: 'Boosts (unavailable)' })).toBeChecked();
+  await page.getByRole('checkbox', { name: 'Boosts (unavailable)' }).click();
+  await expect(page.getByRole('alert')).toContainText('Stage 1 needs a shared numeric variable');
+  await page.getByRole('group', { name: /Stage 1/ }).getByLabel('Advance when').selectOption({ label: 'Score' });
+  await expect(play).toBeEnabled();
+
+  archive.sharedIds = ['deleted-variable'];
+  archive.stages[0].watchId = archive.scoreId;
+  archive.stages[1].changeId = 'deleted-variable';
+  page.once('dialog', dialog => void dialog.accept());
+  await open();
+  await expect(page.getByRole('checkbox', { name: 'deleted-variable (unavailable)' })).toBeChecked();
+  await expect(play).toBeDisabled();
+  await page.getByRole('checkbox', { name: 'deleted-variable (unavailable)' }).click();
+  await expect(page.getByRole('alert')).toContainText('Stage 2 needs a shared numeric variable');
+  await page.getByRole('group', { name: /Stage 2/ }).getByLabel('Variable to change on completion').selectOption({ label: 'HP' });
   await expect(play).toBeEnabled();
 });

@@ -5,7 +5,7 @@ import { newId } from '../core/schema';
 import { NumberField } from '../three/Inspector3D';
 import { padRun3D } from '../three/model';
 import type { Dimension, EditorConnection } from './editorBridge';
-import { MAX_STAGES, MAX_WORLDS, mixedIssue, mixedTemplate, parseMixed, threeStage, twoStage, type MixedProject, type Stage } from './model';
+import { MAX_STAGES, MAX_WORLDS, mixedIssue, mixedTemplate, parseMixed, sharedVariableIds, threeStage, twoStage, type MixedProject, type Stage } from './model';
 import './editor.css';
 
 const draftKey = 'phaser-gui-tool:mixed:draft:v1';
@@ -162,7 +162,21 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
     next.splice(index + delta, 0, ...next.splice(index, 1));
     edit({ stages: next });
   }
-  const variableChoices = variables.filter(({ value }) => typeof value === 'number');
+  const variableChoices = variables.filter(({ value }) => Number.isFinite(value));
+  const shared = new Set(sharedVariableIds(project));
+  const sharedChoices = variableChoices.filter(({ id }) => shared.has(id));
+  const extraChoices = [...new Set([
+    ...variableChoices.filter(({ id }) => id !== project.scoreId && id !== project.hpId).map(({ id }) => id),
+    ...project.sharedIds,
+  ])];
+  function sharedOptions(value: string) {
+    return <>
+      {!sharedChoices.some(({ id }) => id === value) && <option value={value} disabled>Choose a shared variable…</option>}
+      {sharedChoices.map(({ id, name }) => <option key={id} value={id}>
+        {id === project.scoreId ? 'Score' : id === project.hpId ? 'HP' : name}
+      </option>)}
+    </>;
+  }
   const fields = [
     ['scoreId', 'Shared Score variable', variableChoices],
     ['hpId', 'Shared HP variable', variableChoices],
@@ -211,7 +225,23 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
               </label>
             ))}
           </div>
-          <p>Play runs from top to bottom. A 2D goal is checked after either shared value changes.
+          <fieldset className="mixed-stage" disabled={busy}>
+            <legend>Additional shared variables</legend>
+            <div className="mixed-editor__fields mixed-shared-variables">
+              {extraChoices.map(id => {
+                const variable = variables.find(v => v.id === id);
+                const selected = project.sharedIds.includes(id);
+                return <label key={id}>
+                  <input type="checkbox" checked={selected} onChange={e => edit({
+                    sharedIds: e.target.checked ? [...project.sharedIds, id] : project.sharedIds.filter(value => value !== id),
+                  })} />
+                  {variable?.name ?? id}{!variable || !Number.isFinite(variable.value) ? ' (unavailable)' : ''}
+                </label>;
+              })}
+              {!extraChoices.length && <span>Add a numeric variable in the 2D editor to share it.</span>}
+            </div>
+          </fieldset>
+          <p>Play runs from top to bottom. A 2D goal is checked after a shared value changes.
             Each 3D visit starts with fresh pickups. Finish in 2D.</p>
           {stages.map((stage, i) => {
             const target = stage.dimension === '3d' && worlds.find(w => w.id === stage.worldId);
@@ -229,9 +259,8 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
                     </label>
                     {i === stages.length - 1 ? <p>Final stage</p> : <>
                       <label>Advance when
-                        <select value={stage.watch} onChange={e => replaceStage({ ...stage, watch: e.target.value === 'hp' ? 'hp' : 'score' })}>
-                          <option value="score">Score reaches</option>
-                          <option value="hp">HP reaches</option>
+                        <select value={stage.watchId} onChange={e => replaceStage({ ...stage, watchId: e.target.value })}>
+                          {sharedOptions(stage.watchId)}
                         </select>
                       </label>
                       <label>At least
@@ -253,9 +282,15 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
                         {Array.from({ length: pickups }, (_, n) => <option key={n} value={n + 1}>{n + 1}</option>)}
                       </select>
                     </label>
-                    <label>HP change on return
-                      <NumberField key={'hp' + stage.hpChange} label="HP change on return" min={-1e9} max={1e9} step={1}
-                        value={stage.hpChange} onCommit={hpChange => replaceStage({ ...stage, hpChange })} />
+                    <label>Variable to change on completion
+                      <select value={stage.changeId} onChange={e => replaceStage({ ...stage, changeId: e.target.value })}>
+                        {sharedOptions(stage.changeId)}
+                      </select>
+                    </label>
+                    <label>{stage.changeId === project.hpId ? 'HP change on return' : 'Change by'}
+                      <NumberField key={stage.delta} label={stage.changeId === project.hpId ? 'HP change on return' : 'Change by'}
+                        min={-1e9} max={1e9} step={0.1} value={stage.delta}
+                        onCommit={delta => replaceStage({ ...stage, delta })} />
                     </label>
                   </>}
                 </div>
@@ -270,9 +305,9 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
           })}
           <div className="mixed-editor__toolbar">
             <button className="btn" disabled={busy || stages.length >= MAX_STAGES}
-              onClick={() => edit({ stages: [...stages, twoStage(scenes[0].id)] })}>Add 2D stage</button>
+              onClick={() => edit({ stages: [...stages, twoStage(scenes[0].id, project.scoreId)] })}>Add 2D stage</button>
             <button className="btn" disabled={busy || stages.length >= MAX_STAGES || !worldId}
-              onClick={() => { if (worldId) edit({ stages: [...stages, threeStage(worldId)] }); }}>Add 3D visit</button>
+              onClick={() => { if (worldId) edit({ stages: [...stages, threeStage(worldId, project.hpId)] }); }}>Add 3D visit</button>
             <small>{stages.length} / {MAX_STAGES} stages</small>
           </div>
           <h2>3D worlds</h2>

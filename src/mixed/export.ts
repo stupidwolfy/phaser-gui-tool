@@ -4,7 +4,7 @@ import { generateMixedPhaserHtml } from '../io/exportPhaser';
 import { encodeDataUrl } from '../io/fileIO';
 import { offlineGame3D } from '../three/export3D';
 import touchStyle from '../three/game.css?raw';
-import { mixedIssue, type MixedProject } from './model';
+import { mixedIssue, sharedVariableIds, type MixedProject } from './model';
 import sessionSource from './session.js?raw';
 
 let phaserRuntime: Promise<string> | undefined;
@@ -27,8 +27,9 @@ export async function mixedGameHtml(project: MixedProject) {
   const issue = mixedIssue(project);
   if (issue) throw new Error(issue);
   const { phaser, worlds, scoreId, hpId, stages } = project;
-  const ids = [scoreId, hpId];
-  const initial = phaser.variables.filter((v) => ids.includes(v.id)).map((v) => [v.id, v.value]);
+  const ids = sharedVariableIds(project);
+  const initial = ids.map(id => [id, phaser.variables.find(v => v.id === id)!.value]);
+  const labels = ids.map(id => [id, id === scoreId ? 'Score' : id === hpId ? 'HP' : phaser.variables.find(v => v.id === id)!.name]);
   const phaserStage = (id: string) =>
     generateMixedPhaserHtml({ ...phaser, settings: { ...phaser.settings, startSceneId: id } }, '__MIXED_PHASER__', ids);
   // Store a renderer document once per distinct entry scene, even on revisits.
@@ -49,6 +50,7 @@ export async function mixedGameHtml(project: MixedProject) {
 <style>
 *{box-sizing:border-box} body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:#161e2b;color:#fff;font:15px system-ui}
 header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px}
+header strong{min-width:0;overflow-wrap:anywhere;max-height:25dvh;overflow:auto} header button{flex-shrink:0}
 button{min-height:44px;padding:0 14px} main{position:relative;flex:1;min-height:0} iframe{display:block;width:100%;height:100%;border:0}
 ${touchStyle}
 .three-game-hud{z-index:1;justify-content:flex-end} .three-game-hud[hidden]{display:none}
@@ -61,7 +63,7 @@ ${touchStyle}
 <script type="module">
 ${sessionSource.replaceAll('</script', '<\\/script')}
 const restart = mountMixed(document.querySelector('main'), document.querySelector('strong'),
-  ${embed(documents)}, ${embed({ scoreId, hpId, visits })}, ${embed(initial)}, ${embed(runtime)});
+  ${embed(documents)}, ${embed({ labels, visits })}, ${embed(initial)}, ${embed(runtime)});
 document.querySelector('button').addEventListener('click', restart);
 </script></body></html>`;
 }

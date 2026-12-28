@@ -38,21 +38,24 @@ has a separate storage slot and file format.
 
 Build a linear route of up to eight stages with **Add 2D stage**, **Add 3D visit**
 and **Move up** or **Move down**. Select the entry scene for each 2D stage.
-After either shared variable changes, the session checks whether the selected
-Score or HP has reached that stage's minimum. A scene-start rule can advance
+Select existing numeric Phaser variables under **Additional shared variables**.
+After a shared value changes, the session checks whether the variable selected
+for the current 2D stage has reached its minimum. A scene-start rule can advance
 the route immediately. The last stage must be 2D and has no outgoing condition.
 
 Under **3D worlds**, add or duplicate a world, choose one to edit, and rename
 it in the 3D editor's **Project name** field. Each world owns its scene and
-asset library. Select a world, pickup goal, and HP change for each 3D visit.
+asset library. Select a world, pickup goal, and one shared variable to change
+on each 3D visit's completion. Enter a positive or negative change, or zero.
 Removing a world leaves its visits marked for repair. Use Undo to restore it,
 or select another world for those visits.
 
 Each visit starts with fresh pickups, even when it returns to a previously
-visited world. Offline HTML includes each visited world once. Only Score and
-HP travel between stages, and restarting resets both. Version 1 and 2 files
-and browser drafts open with their existing visits tied to the original world
-and save as version 3. Projects support up to eight worlds and the existing
+visited world. Offline HTML includes each visited world once. Shared numeric
+values travel between stages, and restarting resets all of them to their
+authored defaults. Version 1–3 files and browser drafts retain their route
+thresholds and HP changes when opened, and save as version 4. Projects support
+up to eight worlds and the existing
 40 MiB mixed file limit. Branching and shared saves across runs are outside
 this format.
 
