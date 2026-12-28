@@ -36,11 +36,19 @@ Use **Back to route** to access mixed Undo and Redo, and **Save mixed project**
 to download both dimensions in one `.mixed.json` file. The mixed browser draft
 has a separate storage slot and file format.
 
-This version supports a 2D → 3D → 2D route with two numeric variables shared
-within a run. Each stage uses its own engine's controls, physics, audio and
-rules. Other live state stays in its stage. The shared values reset on a fresh
-run, including in the standalone HTML. Arbitrary routes, cross-dimension
-rules, and shared saves across runs are future work.
+Build a linear route of up to eight stages with **Add 2D stage**, **Add 3D visit**
+and **Move up** or **Move down**. Select the entry scene for each 2D stage.
+After either shared variable changes, the session checks whether the selected
+Score or HP has reached that stage's minimum. A scene-start rule can advance
+the route immediately. The last stage must be 2D and has no outgoing condition.
+
+Each visit to the same 3D world starts fresh. Set its pickup goal and the HP
+change applied on departure. Include at least one 3D visit and avoid adjacent
+copies of the same scene. For example, append a 3D visit and another Home
+stage to Dimension Relay. Set the first Home threshold to 11 so its bonus
+takes you back into 3D. Only Score and HP travel between stages. Restart
+resets both. Version 1 files and drafts open as three stages and save as
+version 2. Branching and shared saves across runs are outside this format.
 
 ## Experimental Three.js editor
 

@@ -29,3 +29,8 @@
 .mixed-editor__fields label { display: grid; gap: 4px; }
 .mixed-editor__fields select,
 .mixed-editor__fields input { min-height: 36px; width: 100%; }
+.mixed-stage { min-width: 0; max-width: 924px; margin: 12px 0; border: 1px solid #60728a; border-radius: 8px; }
+.mixed-stage legend { padding: 0 6px; font-weight: 600; }
+.mixed-stage .mixed-editor__toolbar { padding-bottom: 0; }
+.mixed-editor__fields label { min-width: 0; }
+.mixed-editor__fields :is(select, input) { min-height: 44px; min-width: 0; }
