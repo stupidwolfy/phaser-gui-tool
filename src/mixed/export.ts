@@ -26,19 +26,23 @@ const embed = (value: unknown) => JSON.stringify(value).replaceAll('<', '\\u003c
 export async function mixedGameHtml(project: MixedProject) {
   const issue = mixedIssue(project);
   if (issue) throw new Error(issue);
-  const { phaser, three, scoreId, hpId, stages } = project;
+  const { phaser, worlds, scoreId, hpId, stages } = project;
   const ids = [scoreId, hpId];
   const initial = phaser.variables.filter((v) => ids.includes(v.id)).map((v) => [v.id, v.value]);
   const phaserStage = (id: string) =>
     generateMixedPhaserHtml({ ...phaser, settings: { ...phaser.settings, startSceneId: id } }, '__MIXED_PHASER__', ids);
-  const [runtime, threeHtml] = await Promise.all([localPhaser(), offlineGame3D(three, true)]);
   // Store a renderer document once per distinct entry scene, even on revisits.
-  const scenes = new Set(stages.flatMap(s => s.dimension === '2d' ? [s.sceneId] : []));
-  const documents = [threeHtml, ...Array.from(scenes, phaserStage)];
+  const scenes = [...new Set(stages.flatMap(s => s.dimension === '2d' ? [s.sceneId] : []))];
+  const worldIds = [...new Set(stages.flatMap(s => s.dimension === '3d' ? [s.worldId] : []))];
+  const worldProjects = worldIds.map(id => worlds.find(world => world.id === id)!.project);
+  const [runtime, worldHtml] = await Promise.all([
+    localPhaser(), Promise.all(worldProjects.map(world => offlineGame3D(world, true))),
+  ]);
+  const documents = [...worldHtml, ...scenes.map(phaserStage)];
   const visits = stages.map(stage => stage.dimension === '3d'
-    ? { ...stage, name: three.name, documentIndex: 0 }
+    ? { ...stage, name: worldProjects[worldIds.indexOf(stage.worldId)].name, documentIndex: worldIds.indexOf(stage.worldId) }
     : { ...stage, name: phaser.scenes.find(s => s.id === stage.sceneId)!.name,
-        documentIndex: [...scenes].indexOf(stage.sceneId) + 1 });
+        documentIndex: scenes.indexOf(stage.sceneId) + worldHtml.length });
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mixed game</title><link rel="icon" href="data:,">

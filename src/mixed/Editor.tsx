@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DraftCheckpoint, emptyDraft } from '../io/autosave';
 import { downloadFile } from '../io/fileIO';
+import { newId } from '../core/schema';
 import { NumberField } from '../three/Inspector3D';
+import { padRun3D } from '../three/model';
 import type { Dimension, EditorConnection } from './editorBridge';
-import { MAX_STAGES, mixedIssue, mixedTemplate, parseMixed, threeStage, twoStage, type MixedProject, type Stage } from './model';
+import { MAX_STAGES, MAX_WORLDS, mixedIssue, mixedTemplate, parseMixed, threeStage, twoStage, type MixedProject, type Stage } from './model';
 import './editor.css';
 
 const draftKey = 'phaser-gui-tool:mixed:draft:v1';
@@ -17,11 +19,14 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
   const [draft] = useState(() => new DraftCheckpoint(setDraftStatus, draftKey, parseMixed, JSON.stringify));
   const [dirty, setDirty] = useState(false);
   const [dimension, setDimension] = useState<Dimension | null>(null);
+  const [worldSelection, setWorldSelection] = useState('');
   const [game, setGame] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const world = project.worlds.find(({ id }) => id === worldSelection) ?? project.worlds[0];
+  const worldId = world?.id;
 
   useEffect(() => {
     const recovered = draft.restore();
@@ -68,15 +73,24 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
       const connected = () => frame.current?.contentWindow === child;
       if (!connected() || dimension !== requested) return;
       const onBack = () => { if (connected()) setDimension(null); };
-      return requested === '2d'
-        ? { dimension: requested, project: current.current.phaser, onBack,
-            onChange: (phaser) => { if (connected()) edit({ phaser }); } }
-        : { dimension: requested, project: current.current.three, onBack,
-            onChange: (three) => { if (connected()) edit({ three }); } };
+      if (requested === '2d') return {
+        dimension: requested, project: current.current.phaser, onBack,
+        onChange: (phaser) => { if (connected()) edit({ phaser }); },
+      };
+      const target = current.current.worlds.find(({ id }) => id === worldId);
+      if (!target) return;
+      return {
+        dimension: requested, project: target.project, onBack,
+        onChange: (three) => {
+          if (connected()) edit({
+            worlds: current.current.worlds.map(item => item.id === target.id ? { ...item, project: three } : item),
+          });
+        },
+      };
     };
     window.connectMixedEditor = connect;
     return () => { if (window.connectMixedEditor === connect) delete window.connectMixedEditor; };
-  }, [dimension, draft]);
+  }, [dimension, draft, worldId]);
 
   async function open(file: File) {
     const baseline = current.current;
@@ -129,8 +143,17 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
 
   const issue = mixedIssue(project);
   const { scenes, variables } = project.phaser;
-  const { stages } = project;
-  const pickups = project.three.nodes.filter(node => node.role === 'collectible').length;
+  const { stages, worlds } = project;
+  function addWorld(duplicate: boolean) {
+    const source = duplicate ? world?.project : padRun3D();
+    if (!source || worlds.length >= MAX_WORLDS) return;
+    const id = newId();
+    const baseName = duplicate ? `${source.name.slice(0, 90)} copy` : '3D World';
+    let name = duplicate ? baseName : `${baseName} 1`;
+    for (let n = 2; worlds.some(item => item.project.name === name); n++) name = `${baseName} ${n}`;
+    edit({ worlds: [...worlds, { id, project: { ...source, name } }] });
+    setWorldSelection(id);
+  }
   function replaceStage(stage: Stage) {
     edit({ stages: current.current.stages.map(s => s.id === stage.id ? stage : s) });
   }
@@ -176,7 +199,7 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
       ) : (
         <main className="mixed-editor__route">
           <h2>Scene route</h2>
-          <p>{stages.map(s => s.dimension === '3d' ? project.three.name :
+          <p>{stages.map(s => s.dimension === '3d' ? worlds.find(w => w.id === s.worldId)?.project.name ?? 'Missing world' :
             scenes.find(scene => scene.id === s.sceneId)?.name ?? 'Missing scene').join(' → ')}</p>
           <div className="mixed-editor__fields">
             {fields.map(([key, label, choices]) => (
@@ -190,61 +213,90 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
           </div>
           <p>Play runs from top to bottom. A 2D goal is checked after either shared value changes.
             Each 3D visit starts with fresh pickups. Finish in 2D.</p>
-          {stages.map((stage, i) => (
-            <fieldset key={stage.id} disabled={busy} className="mixed-stage">
-              <legend>Stage {i + 1} · {stage.dimension.toUpperCase()}</legend>
-              <div className="mixed-editor__fields">
-                {stage.dimension === '2d' ? <>
-                  <label>Scene
-                    <select value={stage.sceneId} onChange={e => replaceStage({ ...stage, sceneId: e.target.value })}>
-                      {!scenes.some(s => s.id === stage.sceneId) && <option value={stage.sceneId}>Choose a scene…</option>}
-                      {scenes.map((s, n) => <option key={s.id} value={s.id}>{n + 1}. {s.name}</option>)}
-                    </select>
-                  </label>
-                  {i === stages.length - 1 ? <p>Final stage</p> : <>
-                    <label>Advance when
-                      <select value={stage.watch} onChange={e => replaceStage({ ...stage, watch: e.target.value === 'hp' ? 'hp' : 'score' })}>
-                        <option value="score">Score reaches</option>
-                        <option value="hp">HP reaches</option>
+          {stages.map((stage, i) => {
+            const target = stage.dimension === '3d' && worlds.find(w => w.id === stage.worldId);
+            const pickups = target ? target.project.nodes.filter(node => node.role === 'collectible').length : 0;
+            return (
+              <fieldset key={stage.id} disabled={busy} className="mixed-stage">
+                <legend>Stage {i + 1} · {stage.dimension.toUpperCase()}</legend>
+                <div className="mixed-editor__fields">
+                  {stage.dimension === '2d' ? <>
+                    <label>Scene
+                      <select value={stage.sceneId} onChange={e => replaceStage({ ...stage, sceneId: e.target.value })}>
+                        {!scenes.some(s => s.id === stage.sceneId) && <option value={stage.sceneId}>Choose a scene…</option>}
+                        {scenes.map((s, n) => <option key={s.id} value={s.id}>{n + 1}. {s.name}</option>)}
                       </select>
                     </label>
-                    <label>At least
-                      <NumberField key={stage.goal} label="At least" min={-1e9} max={1e9} step={1}
-                        value={stage.goal} onCommit={goal => replaceStage({ ...stage, goal })} />
+                    {i === stages.length - 1 ? <p>Final stage</p> : <>
+                      <label>Advance when
+                        <select value={stage.watch} onChange={e => replaceStage({ ...stage, watch: e.target.value === 'hp' ? 'hp' : 'score' })}>
+                          <option value="score">Score reaches</option>
+                          <option value="hp">HP reaches</option>
+                        </select>
+                      </label>
+                      <label>At least
+                        <NumberField key={stage.goal} label="At least" min={-1e9} max={1e9} step={1}
+                          value={stage.goal} onCommit={goal => replaceStage({ ...stage, goal })} />
+                      </label>
+                    </>}
+                  </> : <>
+                    <label>3D world
+                      <select value={stage.worldId} onChange={e => replaceStage({ ...stage, worldId: e.target.value })}>
+                        {!target && <option value={stage.worldId} disabled>Choose a 3D world…</option>}
+                        {worlds.map(w => <option key={w.id} value={w.id}>{w.project.name}</option>)}
+                      </select>
+                    </label>
+                    <label>Pickups to advance
+                      <select value={stage.pickupGoal}
+                        onChange={e => replaceStage({ ...stage, pickupGoal: Number(e.target.value) })}>
+                        {stage.pickupGoal > pickups && <option value={stage.pickupGoal}>{stage.pickupGoal} (unavailable)</option>}
+                        {Array.from({ length: pickups }, (_, n) => <option key={n} value={n + 1}>{n + 1}</option>)}
+                      </select>
+                    </label>
+                    <label>HP change on return
+                      <NumberField key={'hp' + stage.hpChange} label="HP change on return" min={-1e9} max={1e9} step={1}
+                        value={stage.hpChange} onCommit={hpChange => replaceStage({ ...stage, hpChange })} />
                     </label>
                   </>}
-                </> : <>
-                  <label>Pickups to advance
-                    <select value={stage.pickupGoal}
-                      onChange={e => replaceStage({ ...stage, pickupGoal: Number(e.target.value) })}>
-                      {stage.pickupGoal > pickups && <option value={stage.pickupGoal}>{stage.pickupGoal} (unavailable)</option>}
-                      {Array.from({ length: pickups }, (_, n) => <option key={n} value={n + 1}>{n + 1}</option>)}
-                    </select>
-                  </label>
-                  <label>HP change on return
-                    <NumberField key={'hp' + stage.hpChange} label="HP change on return" min={-1e9} max={1e9} step={1}
-                      value={stage.hpChange} onCommit={hpChange => replaceStage({ ...stage, hpChange })} />
-                  </label>
-                </>}
-              </div>
-              <div className="mixed-editor__toolbar">
-                <button className="btn" disabled={!i} onClick={() => moveStage(i, -1)}>Move up</button>
-                <button className="btn" disabled={i === stages.length - 1} onClick={() => moveStage(i, 1)}>Move down</button>
-                <button className="btn" disabled={stages.length === 1}
-                  onClick={() => edit({ stages: stages.filter(s => s.id !== stage.id) })}>Remove stage</button>
-              </div>
-            </fieldset>
-          ))}
+                </div>
+                <div className="mixed-editor__toolbar">
+                  <button className="btn" disabled={!i} onClick={() => moveStage(i, -1)}>Move up</button>
+                  <button className="btn" disabled={i === stages.length - 1} onClick={() => moveStage(i, 1)}>Move down</button>
+                  <button className="btn" disabled={stages.length === 1}
+                    onClick={() => edit({ stages: stages.filter(s => s.id !== stage.id) })}>Remove stage</button>
+                </div>
+              </fieldset>
+            );
+          })}
           <div className="mixed-editor__toolbar">
             <button className="btn" disabled={busy || stages.length >= MAX_STAGES}
               onClick={() => edit({ stages: [...stages, twoStage(scenes[0].id)] })}>Add 2D stage</button>
-            <button className="btn" disabled={busy || stages.length >= MAX_STAGES}
-              onClick={() => edit({ stages: [...stages, threeStage()] })}>Add 3D visit</button>
+            <button className="btn" disabled={busy || stages.length >= MAX_STAGES || !worldId}
+              onClick={() => { if (worldId) edit({ stages: [...stages, threeStage(worldId)] }); }}>Add 3D visit</button>
             <small>{stages.length} / {MAX_STAGES} stages</small>
+          </div>
+          <h2>3D worlds</h2>
+          <div className="mixed-editor__fields">
+            <label>World to edit
+              <select value={worldId ?? ''} disabled={busy || !worldId} onChange={e => setWorldSelection(e.target.value)}>
+                {!worldId && <option value="">No 3D worlds</option>}
+                {worlds.map(w => <option key={w.id} value={w.id}>{w.project.name}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="mixed-editor__toolbar">
+            <button className="btn" disabled={busy || worlds.length >= MAX_WORLDS}
+              onClick={() => addWorld(false)}>Add 3D world</button>
+            <button className="btn" disabled={busy || !world || worlds.length >= MAX_WORLDS}
+              onClick={() => addWorld(true)}>Duplicate 3D world</button>
+            <button className="btn" disabled={busy || !worldId} onClick={() => {
+              if (world && window.confirm(`Remove "${world.project.name}"? Its route visits will need a new world.`))
+                edit({ worlds: worlds.filter(w => w.id !== worldId) });
+            }}>Remove 3D world</button>
+            <button className="btn" disabled={busy || !world} onClick={() => setDimension('3d')}>Edit 3D scene</button>
           </div>
           <div className="mixed-editor__toolbar">
             <button className="btn" disabled={busy} onClick={() => setDimension('2d')}>Edit 2D scenes</button>
-            <button className="btn" disabled={busy} onClick={() => setDimension('3d')}>Edit 3D scene</button>
             <button className="btn btn--primary" disabled={busy || !!issue} onClick={() => void run(false)}>Play mixed game</button>
             <button className="btn" disabled={busy || !!issue} onClick={() => void run(true)}>Export mixed HTML</button>
           </div>
