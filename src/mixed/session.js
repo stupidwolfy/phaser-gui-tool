@@ -1,9 +1,10 @@
 // Both Play and the exported HTML use this session. Each renderer owns its
 // input and teardown through a sandboxed document with a single active frame.
-export function mountMixed(host, status, stages, route, initial, phaser) {
+export function mountMixed(host, status, documents, route, initial, phaser) {
   let frame;
   let token;
-  let phase;
+  let index;
+  let stage;
   let values;
   const ids = [route.scoreId, route.hpId];
   const touchHud = host.querySelector('.three-game-hud');
@@ -12,16 +13,17 @@ export function mountMixed(host, status, stages, route, initial, phaser) {
 
   const scriptJSON = (value) => JSON.stringify(value).replaceAll('<', '\\u003c');
   function showStatus() {
-    status.textContent = `${stages[phase].name} · Score ${values[route.scoreId]} · HP ${values[route.hpId]}`;
+    status.textContent = `${stage.name} · Score ${values[route.scoreId]} · HP ${values[route.hpId]}`;
   }
 
   function enter(next) {
     pointers.clear();
     frame?.remove();
-    phase = next;
+    index = next;
+    stage = route.visits[index];
     touchHud.hidden = true;
     token = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
-    const stage = stages[phase];
+    const source = documents[stage.documentIndex];
     const boot = `<script>
       window.mixedRun = { values: Object.fromEntries(${scriptJSON(Object.entries(values))}), send: (kind, value) =>
         parent.postMessage({ token: ${scriptJSON(token)}, kind, value }, '*') };
@@ -43,7 +45,7 @@ export function mountMixed(host, status, stages, route, initial, phaser) {
       // Initial about:blank focus can be lost when the sandboxed game loads.
       if (frame === child && !coarsePointer.matches) child.focus();
     }, { once: true });
-    const html = stage.dimension === '2d' ? stage.html.replace('src="__MIXED_PHASER__"', `src="${phaser}"`) : stage.html;
+    const html = stage.dimension === '2d' ? source.replace('src="__MIXED_PHASER__"', `src="${phaser}"`) : source;
     child.srcdoc = html.replace('<head>', () => '<head>' + boot);
     frame = child;
     host.append(child);
@@ -79,7 +81,7 @@ export function mountMixed(host, status, stages, route, initial, phaser) {
   // sandboxed child is the active element. Relay only keys that land here.
   for (const type of ['keydown', 'keyup']) {
     window.addEventListener(type, (event) => {
-      if (phase !== 1 || event.altKey || event.ctrlKey || event.metaKey ||
+      if (stage.dimension !== '3d' || event.altKey || event.ctrlKey || event.metaKey ||
           !/^(Arrow(Up|Down|Left|Right)|[wasd])$/i.test(event.key)) return;
       event.preventDefault();
       if (!event.repeat) sendInput(type, event.key);
@@ -87,20 +89,22 @@ export function mountMixed(host, status, stages, route, initial, phaser) {
   }
   window.addEventListener('blur', () => {
     pointers.clear();
-    if (phase === 1) sendInput('blur');
+    if (stage.dimension === '3d') sendInput('blur');
   });
 
   window.addEventListener('message', (event) => {
     if (event.source !== frame?.contentWindow || event.data?.token !== token) return;
     const { kind, value } = event.data;
-    if (phase !== 1 && kind === 'variables' && value && ids.every((id) => Number.isFinite(value[id]))) {
+    if (stage.dimension !== '3d' && kind === 'variables' && value && ids.every((id) => Number.isFinite(value[id]))) {
       values = Object.fromEntries(ids.map((id) => [id, value[id]]));
-      if (phase === 0 && values[route.scoreId] >= route.scoreGoal) enter(1);
+      // As in v1, test the committed snapshot after a shared variable change.
+      const watched = stage.watch === 'hp' ? route.hpId : route.scoreId;
+      if (index + 1 < route.visits.length && values[watched] >= stage.goal) enter(index + 1);
       else showStatus();
-    } else if (phase === 1 && kind === 'pickups' && Number.isInteger(value)) {
-      if (value >= route.pickupGoal) {
-        values[route.hpId] += route.hpChange;
-        enter(2);
+    } else if (stage.dimension === '3d' && kind === 'pickups' && Number.isInteger(value)) {
+      if (value >= stage.pickupGoal) {
+        values[route.hpId] += stage.hpChange;
+        enter(index + 1);
       } else touchHud.hidden = false;
     }
   });

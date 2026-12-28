@@ -3,17 +3,11 @@ import { DraftCheckpoint, emptyDraft } from '../io/autosave';
 import { downloadFile } from '../io/fileIO';
 import { NumberField } from '../three/Inspector3D';
 import type { Dimension, EditorConnection } from './editorBridge';
-import { mixedIssue, mixedTemplate, parseMixed, type MixedProject } from './model';
+import { MAX_STAGES, mixedIssue, mixedTemplate, parseMixed, threeStage, twoStage, type MixedProject, type Stage } from './model';
 import './editor.css';
 
 const draftKey = 'phaser-gui-tool:mixed:draft:v1';
 const maxFileBytes = 40 * 1024 * 1024;
-const numberFields = [
-  ['scoreGoal', 'Score to enter 3D', -1e9, 1e9, 1],
-  ['pickupGoal', '3D pickups to return', 1, 250, 1],
-  ['hpChange', 'HP change on return', -1e9, 1e9, 1],
-] as const;
-
 export default function MixedEditor({ active, onBack }: { active: boolean; onBack: () => void }) {
   const [project, setProject] = useState(mixedTemplate);
   const current = useRef(project);
@@ -135,11 +129,18 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
 
   const issue = mixedIssue(project);
   const { scenes, variables } = project.phaser;
-  const sceneChoices = scenes.map(({ id, name }) => ({ id, name }));
+  const { stages } = project;
+  const pickups = project.three.nodes.filter(node => node.role === 'collectible').length;
+  function replaceStage(stage: Stage) {
+    edit({ stages: current.current.stages.map(s => s.id === stage.id ? stage : s) });
+  }
+  function moveStage(index: number, delta: number) {
+    const next = [...current.current.stages];
+    next.splice(index + delta, 0, ...next.splice(index, 1));
+    edit({ stages: next });
+  }
   const variableChoices = variables.filter(({ value }) => typeof value === 'number');
   const fields = [
-    ['firstScene', 'First 2D scene', sceneChoices],
-    ['returnScene', 'Return 2D scene', sceneChoices],
     ['scoreId', 'Shared Score variable', variableChoices],
     ['hpId', 'Shared HP variable', variableChoices],
   ] as const;
@@ -175,7 +176,8 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
       ) : (
         <main className="mixed-editor__route">
           <h2>Scene route</h2>
-          <p>{scenes.find((scene) => scene.id === project.firstScene)?.name ?? '2D'} → {project.three.name} → {scenes.find((scene) => scene.id === project.returnScene)?.name ?? '2D'}</p>
+          <p>{stages.map(s => s.dimension === '3d' ? project.three.name :
+            scenes.find(scene => scene.id === s.sceneId)?.name ?? 'Missing scene').join(' → ')}</p>
           <div className="mixed-editor__fields">
             {fields.map(([key, label, choices]) => (
               <label key={key}>{label}
@@ -185,17 +187,60 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
                 </select>
               </label>
             ))}
-            {numberFields.map(([key, label, min, max, step]) => (
-              <NumberField key={`${key}:${project[key]}`} label={label} min={min} max={max} step={step} value={project[key]}
-                onCommit={(value) => {
-                  if (key === 'pickupGoal' && !Number.isInteger(value)) {
-                    setNotice('Use a whole number for the 3D pickup goal.');
-                  } else if (!busy) {
-                    setNotice('');
-                    edit({ [key]: value });
-                  }
-                }} />
-            ))}
+          </div>
+          <p>Play runs from top to bottom. A 2D goal is checked after either shared value changes.
+            Each 3D visit starts with fresh pickups. Finish in 2D.</p>
+          {stages.map((stage, i) => (
+            <fieldset key={stage.id} disabled={busy} className="mixed-stage">
+              <legend>Stage {i + 1} · {stage.dimension.toUpperCase()}</legend>
+              <div className="mixed-editor__fields">
+                {stage.dimension === '2d' ? <>
+                  <label>Scene
+                    <select value={stage.sceneId} onChange={e => replaceStage({ ...stage, sceneId: e.target.value })}>
+                      {!scenes.some(s => s.id === stage.sceneId) && <option value={stage.sceneId}>Choose a scene…</option>}
+                      {scenes.map((s, n) => <option key={s.id} value={s.id}>{n + 1}. {s.name}</option>)}
+                    </select>
+                  </label>
+                  {i === stages.length - 1 ? <p>Final stage</p> : <>
+                    <label>Advance when
+                      <select value={stage.watch} onChange={e => replaceStage({ ...stage, watch: e.target.value === 'hp' ? 'hp' : 'score' })}>
+                        <option value="score">Score reaches</option>
+                        <option value="hp">HP reaches</option>
+                      </select>
+                    </label>
+                    <label>At least
+                      <NumberField key={stage.goal} label="At least" min={-1e9} max={1e9} step={1}
+                        value={stage.goal} onCommit={goal => replaceStage({ ...stage, goal })} />
+                    </label>
+                  </>}
+                </> : <>
+                  <label>Pickups to advance
+                    <select value={stage.pickupGoal}
+                      onChange={e => replaceStage({ ...stage, pickupGoal: Number(e.target.value) })}>
+                      {stage.pickupGoal > pickups && <option value={stage.pickupGoal}>{stage.pickupGoal} (unavailable)</option>}
+                      {Array.from({ length: pickups }, (_, n) => <option key={n} value={n + 1}>{n + 1}</option>)}
+                    </select>
+                  </label>
+                  <label>HP change on return
+                    <NumberField key={'hp' + stage.hpChange} label="HP change on return" min={-1e9} max={1e9} step={1}
+                      value={stage.hpChange} onCommit={hpChange => replaceStage({ ...stage, hpChange })} />
+                  </label>
+                </>}
+              </div>
+              <div className="mixed-editor__toolbar">
+                <button className="btn" disabled={!i} onClick={() => moveStage(i, -1)}>Move up</button>
+                <button className="btn" disabled={i === stages.length - 1} onClick={() => moveStage(i, 1)}>Move down</button>
+                <button className="btn" disabled={stages.length === 1}
+                  onClick={() => edit({ stages: stages.filter(s => s.id !== stage.id) })}>Remove stage</button>
+              </div>
+            </fieldset>
+          ))}
+          <div className="mixed-editor__toolbar">
+            <button className="btn" disabled={busy || stages.length >= MAX_STAGES}
+              onClick={() => edit({ stages: [...stages, twoStage(scenes[0].id)] })}>Add 2D stage</button>
+            <button className="btn" disabled={busy || stages.length >= MAX_STAGES}
+              onClick={() => edit({ stages: [...stages, threeStage()] })}>Add 3D visit</button>
+            <small>{stages.length} / {MAX_STAGES} stages</small>
           </div>
           <div className="mixed-editor__toolbar">
             <button className="btn" disabled={busy} onClick={() => setDimension('2d')}>Edit 2D scenes</button>

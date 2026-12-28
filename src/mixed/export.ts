@@ -26,15 +26,19 @@ const embed = (value: unknown) => JSON.stringify(value).replaceAll('<', '\\u003c
 export async function mixedGameHtml(project: MixedProject) {
   const issue = mixedIssue(project);
   if (issue) throw new Error(issue);
-  const { phaser, three, scoreId, hpId, scoreGoal, pickupGoal, hpChange } = project;
+  const { phaser, three, scoreId, hpId, stages } = project;
   const ids = [scoreId, hpId];
   const initial = phaser.variables.filter((v) => ids.includes(v.id)).map((v) => [v.id, v.value]);
-  const phaserStage = (id: string) => ({
-    dimension: '2d', name: phaser.scenes.find((s) => s.id === id)!.name,
-    html: generateMixedPhaserHtml({ ...phaser, settings: { ...phaser.settings, startSceneId: id } }, '__MIXED_PHASER__', ids),
-  });
+  const phaserStage = (id: string) =>
+    generateMixedPhaserHtml({ ...phaser, settings: { ...phaser.settings, startSceneId: id } }, '__MIXED_PHASER__', ids);
   const [runtime, threeHtml] = await Promise.all([localPhaser(), offlineGame3D(three, true)]);
-  const stages = [phaserStage(project.firstScene), { dimension: '3d', name: three.name, html: threeHtml }, phaserStage(project.returnScene)];
+  // Store a renderer document once per distinct entry scene, even on revisits.
+  const scenes = new Set(stages.flatMap(s => s.dimension === '2d' ? [s.sceneId] : []));
+  const documents = [threeHtml, ...Array.from(scenes, phaserStage)];
+  const visits = stages.map(stage => stage.dimension === '3d'
+    ? { ...stage, name: three.name, documentIndex: 0 }
+    : { ...stage, name: phaser.scenes.find(s => s.id === stage.sceneId)!.name,
+        documentIndex: [...scenes].indexOf(stage.sceneId) + 1 });
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mixed game</title><link rel="icon" href="data:,">
@@ -53,7 +57,7 @@ ${touchStyle}
 <script type="module">
 ${sessionSource.replaceAll('</script', '<\\/script')}
 const restart = mountMixed(document.querySelector('main'), document.querySelector('strong'),
-  ${embed(stages)}, ${embed({ scoreId, hpId, scoreGoal, pickupGoal, hpChange })}, ${embed(initial)}, ${embed(runtime)});
+  ${embed(documents)}, ${embed({ scoreId, hpId, visits })}, ${embed(initial)}, ${embed(runtime)});
 document.querySelector('button').addEventListener('click', restart);
 </script></body></html>`;
 }
