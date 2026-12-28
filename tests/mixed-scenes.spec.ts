@@ -111,7 +111,10 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds']) test(`real mixed Play
     for (const type of ['keydown', 'keyup', 'touchstart', 'touchend', 'touchcancel', 'pointerdown', 'pointerup', 'pointercancel', 'blur', 'focus']) {
       window.addEventListener(type, (event) => {
         const node = event.target as HTMLElement;
-        inputs.push(`${Math.round(performance.now())} ${event.type} ${(event as PointerEvent).pointerType ?? ''} ${(event as KeyboardEvent).key ?? node.getAttribute?.('aria-label') ?? node.tagName}`);
+        const point = event instanceof TouchEvent ? event.changedTouches[0] : event instanceof PointerEvent ? event : undefined;
+        const target = (event as KeyboardEvent).key ?? node.getAttribute?.('aria-label') ?? node.tagName;
+        const coordinates = point ? ` (${point.clientX}, ${point.clientY})` : '';
+        inputs.push(`${Math.round(performance.now())} ${event.type} ${(event as PointerEvent).pointerType ?? ''} ${target}${coordinates}`);
       }, true);
     }
     const draw = CanvasRenderingContext2D.prototype.fillText;
@@ -200,28 +203,43 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds']) test(`real mixed Play
     await expect.poll(hud).toEqual({ Score: 0, HP: 3 });
     const first = await game.locator('main > iframe').elementHandle();
     const canvas = stage.locator('canvas');
-    const { width, height } = (await canvas.boundingBox())!;
-    // Keep the real Phaser movement and scoring deterministic in the nested
-    // canvas. The mobile branch exercises native touch on both 3D visits.
-    await canvas.click({ position: { x: width / 2, y: height / 2 } });
-    await host.keyboard.down('ArrowRight');
+    const box = (await canvas.boundingBox())!;
+    const { x, y, width, height } = box;
+    const touchPoint = { x: x + width * 243 / 960, y: y + height * 378 / 540 };
+    if (cdp) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart', touchPoints: [touchPoint],
+      });
+    } else {
+      await canvas.click({ position: { x: width / 2, y: height / 2 } });
+      await host.keyboard.down('ArrowRight');
+    }
     try {
       await expect(status).toHaveText('Pad Run 3D · Score 10 · HP 4', { timeout: 20_000 });
       expect(await first?.evaluate((node) => node.isConnected)).toBe(false);
       await expect(game.locator('main > iframe')).toHaveCount(1);
     } catch (error) {
-      await info.attach('Phaser input', { body: JSON.stringify(await canvas.evaluate(el => ({
+      const frames = await Promise.allSettled([canvas, status, host.locator('body')].map(target => target.evaluate(el => ({
         inputs: (window as Window & { inputs?: string[] }).inputs,
         rect: el.getBoundingClientRect().toJSON(),
-      }))), contentType: 'application/json' });
+        viewport: { width: innerWidth, height: innerHeight, scale: visualViewport?.scale },
+        touchSupport: {
+          maxTouchPoints: navigator.maxTouchPoints,
+          touchHandler: 'ontouchstart' in document.documentElement,
+        },
+      }))));
+      await info.attach('Phaser input', {
+        body: JSON.stringify({ box, touchPoint, frames }, null, 2), contentType: 'application/json',
+      });
       throw error;
     } finally {
-      await host.keyboard.up('ArrowRight');
+      if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      else await host.keyboard.up('ArrowRight');
     }
     for (let visit = 0; visit < (revisit ? 2 : 1); visit++) {
       const second = await game.locator('main > iframe').elementHandle();
       await expect(stage.getByText('Score 0 / 5', { exact: true })).toBeVisible();
-      const pickupUpdates = () => status.evaluate(() => (window as Window & { pickupUpdates: number[] }).pickupUpdates);
+      const pickupUpdates = () => status.evaluate(() => (window as Window & { pickupUpdates?: number[] }).pickupUpdates ?? []);
       const updatesBeforeMove = distinct && visit === 1 ? (await pickupUpdates()).length : 0;
       const up = (cdp ? game : stage).getByRole('button', { name: 'Move up', exact: true });
       if (cdp) {
