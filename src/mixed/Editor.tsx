@@ -5,7 +5,8 @@ import { newId } from '../core/schema';
 import { NumberField } from '../three/Inspector3D';
 import { padRun3D } from '../three/model';
 import type { Dimension, EditorConnection } from './editorBridge';
-import { MAX_STAGES, MAX_WORLDS, mixedIssue, mixedTemplate, parseMixed, sharedVariableIds, threeStage, twoStage, type MixedProject, type Stage } from './model';
+import { MAX_STAGES, MAX_WORLDS, forkTemplate, mixedIssue, mixedTemplate, parseMixed, sharedVariableIds, threeStage, twoStage, type MixedProject, type Stage } from './model';
+import { ExitEditor, Overview } from './Route';
 import './editor.css';
 
 const draftKey = 'phaser-gui-tool:mixed:draft:v1';
@@ -57,7 +58,9 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
     if (Object.entries(patch).every(([key, value]) => previous[key as keyof MixedProject] === value)) return;
     past.current = [...past.current.slice(-49), previous];
     future.current = [];
-    apply({ ...previous, ...patch });
+    const next = { ...previous, ...patch };
+    if (next.stages.some(stage => stage.flow)) next.version = 5;
+    apply(next);
   }
 
   function moveHistory(from: MixedProject[], to: MixedProject[]) {
@@ -213,8 +216,15 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
       ) : (
         <main className="mixed-editor__route">
           <h2>Scene route</h2>
-          <p>{stages.map(s => s.dimension === '3d' ? worlds.find(w => w.id === s.worldId)?.project.name ?? 'Missing world' :
-            scenes.find(scene => scene.id === s.sceneId)?.name ?? 'Missing scene').join(' → ')}</p>
+          <div className="mixed-editor__toolbar">
+            <button disabled={busy} className="btn" onClick={() => {
+              if (!window.confirm('Replace the mixed route and its scenes with Forked Relay? You can undo this edit.')) return;
+              edit(forkTemplate());
+              setNotice('Forked Relay loaded. Move left or right, then up in 3D.');
+            }}>Load branching example</button>
+            <span>Forked Relay · Move left or right, then up in 3D.</span>
+          </div>
+          <Overview project={project} />
           <div className="mixed-editor__fields">
             {fields.map(([key, label, choices]) => (
               <label key={key}>{label}
@@ -241,14 +251,14 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
               {!extraChoices.length && <span>Add a numeric variable in the 2D editor to share it.</span>}
             </div>
           </fieldset>
-          <p>Play runs from top to bottom. A 2D goal is checked after a shared value changes.
-            Each 3D visit starts with fresh pickups. Finish in 2D.</p>
+          <p>Play starts at stage 1. Set Exit to choose later destinations. A 2D goal is checked after a shared value changes.
+            Each 3D visit starts with fresh pickups. End in 2D or choose End here for a 3D finish.</p>
           {stages.map((stage, i) => {
             const rule = stage.dimension === '3d' ? stage.pickupRule : undefined;
             const target = stage.dimension === '3d' && worlds.find(w => w.id === stage.worldId);
             const pickups = target ? target.project.nodes.filter(node => node.role === 'collectible').length : 0;
             return (
-              <fieldset key={stage.id} disabled={busy} className="mixed-stage">
+              <fieldset id={'visit-' + i} key={stage.id} disabled={busy} className="mixed-stage">
                 <legend>Stage {i + 1} · {stage.dimension.toUpperCase()}</legend>
                 <div className="mixed-editor__fields">
                   {stage.dimension === '2d' ? <>
@@ -258,7 +268,7 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
                         {scenes.map((s, n) => <option key={s.id} value={s.id}>{n + 1}. {s.name}</option>)}
                       </select>
                     </label>
-                    {i === stages.length - 1 ? <p>Final stage</p> : <>
+                    {stage.flow?.kind === 'end' || (i === stages.length - 1 && !stage.flow) ? <p>Final stage</p> : <>
                       <label>Advance when
                         <select value={stage.watchId} onChange={e => replaceStage({ ...stage, watchId: e.target.value })}>
                           {sharedOptions(stage.watchId)}
@@ -335,6 +345,7 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
                   <button className="btn" onClick={() => replaceStage({ ...stage,
                     pickupRule: { action: 'add', variableId: project.scoreId, amount: 1 } })}>Add pickup rule</button>
                 </div>)}
+                <ExitEditor project={project} index={i} onChange={flow => replaceStage({ ...stage, flow })} />
                 <div className="mixed-editor__toolbar">
                   <button className="btn" disabled={!i} onClick={() => moveStage(i, -1)}>Move up</button>
                   <button className="btn" disabled={i === stages.length - 1} onClick={() => moveStage(i, 1)}>Move down</button>

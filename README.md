@@ -36,12 +36,34 @@ Use **Back to route** to access mixed Undo and Redo, and **Save mixed project**
 to download both dimensions in one `.mixed.json` file. The mixed browser draft
 has a separate storage slot and file format.
 
-Build a linear route of up to eight stages with **Add 2D stage**, **Add 3D visit**
+Build a route of up to eight stages with **Add 2D stage**, **Add 3D visit**
 and **Move up** or **Move down**. Select the entry scene for each 2D stage.
 Select existing numeric Phaser variables under **Additional shared variables**.
 After a shared value changes, the session checks whether the variable selected
 for the current 2D stage has reached its minimum. A scene-start rule can advance
-the route immediately. The last stage must be 2D and has no outgoing condition.
+the route immediately.
+
+**Load branching example** opens Forked Relay after confirmation. Use **Undo
+mixed edit** to restore your previous project. Go right for Sunrise or left
+for Twilight, then up to collect the first 3D pickup. Going right earns 10
+points, then 2 for the pickup and 3 on completion, just enough to reach the
+Summit ending. Going left returns Home with its scene-start bonus.
+
+Use the route overview to jump to a stage. **Exit** controls what happens
+when its normal goal is met.
+
+- **Next in order** follows the list. A last 2D scene stays playable.
+- **Choose destination** lets you add up to six ordered checks on shared
+  numbers. The first true check wins. **Otherwise** is the required fallback.
+  Select any later 2D or 3D stage. The decision uses the committed values
+  after the final pickup and completion change.
+- **End here** keeps a 2D ending playable or closes a finished 3D world and
+  shows its final result. Set this explicitly for a final 3D visit.
+
+Explicit links follow stage IDs through reordering. A missing or backward
+link blocks Play and export until repaired. Every stage needs a path from
+stage 1. The editor checks connections, but cannot prove a game can earn
+enough points or that an earlier condition never masks a later one.
 
 Under **3D worlds**, add or duplicate a world, choose one to edit, and rename
 it in the 3D editor's **Project name** field. Each world owns its scene and
@@ -62,10 +84,11 @@ Each visit starts with fresh pickups, even when it returns to a previously
 visited world. Offline HTML includes each visited world once. Shared numeric
 values travel between stages, and restarting resets all of them to their
 authored defaults. Version 1–3 files and browser drafts retain their route
-thresholds and HP changes when opened, and save as version 4. Projects support
-up to eight worlds and the existing
-40 MiB mixed file limit. Branching and shared saves across runs are outside
-this format.
+thresholds and HP changes when opened, and save as version 4. Linear v4
+projects keep their format until an explicit exit is authored. Branches
+and explicit endings use version 5, which requires the updated editor.
+Projects support up to eight worlds and the existing 40 MiB mixed file
+limit. There are no cycles or shared saves across runs.
 
 ## Experimental Three.js editor
 

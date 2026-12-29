@@ -36,3 +36,7 @@
 .mixed-editor__fields :is(select, input) { min-height: 44px; min-width: 0; }
 .mixed-shared-variables label { display: flex; align-items: center; gap: 8px; }
 .mixed-shared-variables input { width: auto; min-height: 0; }
+.mixed-map { list-style: none; max-width: 924px; padding: 0; }
+.mixed-map li { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px; border-left: 3px solid #58e7bc; margin-bottom: 4px; background: #213043; overflow-wrap: anywhere; }
+.mixed-map a { color: #b9ddff; }
+.mixed-exit { border-top: 1px solid #60728a; margin-top: 12px; padding-top: 12px; }
