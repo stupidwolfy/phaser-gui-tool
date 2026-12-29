@@ -1,3 +1,21 @@
+// Resolve the first match against one committed snapshot.
+export function nextVisit(visits, index, values) {
+  const flow = visits[index].flow;
+  if (!flow) return index + 1 < visits.length ? index + 1 : null;
+  if (flow.kind === 'end') return null;
+  const match = flow.branches.find(({ variableId, op, value }) => {
+    const current = values[variableId];
+    if (!Number.isFinite(current)) return false;
+    if (op === 'gte') return current >= value;
+    if (op === 'lt') return current < value;
+    return op === 'eq' && current === value;
+  });
+  const id = match ? match.target : flow.fallback;
+  const target = visits.findIndex(visit => visit.id === id);
+  if (target <= index) throw new Error('Choose a later destination for this stage.');
+  return target;
+}
+
 // Both Play and the exported HTML use this session. Each renderer owns its
 // input and teardown through a sandboxed document with a single active frame.
 export function mountMixed(host, status, documents, route, initial, phaser) {
@@ -19,7 +37,27 @@ export function mountMixed(host, status, documents, route, initial, phaser) {
     status.textContent = [stage.name, ...route.labels.map(([id, label]) => `${label} ${values[id]}`)].join(' · ');
   }
 
+  const ending = document.createElement('h2');
+  function advance() {
+    const next = nextVisit(route.visits, index, values);
+    if (next !== null) return enter(next);
+    showStatus();
+    // Final 2D scenes stay playable. Retire a completed 3D renderer so a
+    // world restart cannot award the final delta twice.
+    if (stage.dimension === '3d') {
+      const previous = frame;
+      frame = null;
+      token = null;
+      pointers.clear();
+      touchHud.hidden = true;
+      previous.remove();
+      ending.textContent = stage.name + ' complete';
+      host.append(ending);
+    }
+  }
+
   function enter(next) {
+    ending.remove();
     pointers.clear();
     frame?.remove();
     index = next;
@@ -67,7 +105,7 @@ export function mountMixed(host, status, documents, route, initial, phaser) {
   }
 
   function sendInput(type, key) {
-    frame.contentWindow.postMessage({ token, type, key }, '*');
+    frame?.contentWindow?.postMessage({ token, type, key }, '*');
   }
 
   // A native touch remains targeted at its starting button until release.
@@ -117,12 +155,12 @@ export function mountMixed(host, status, documents, route, initial, phaser) {
   }
 
   window.addEventListener('message', (event) => {
-    if (event.source !== frame?.contentWindow || event.data?.token !== token) return;
+    if (!frame || event.source !== frame.contentWindow || event.data?.token !== token) return;
     const { kind, value } = event.data;
     if (stage.dimension !== '3d' && kind === 'variables' && value && ids.every((id) => Number.isFinite(value[id]))) {
       values = Object.fromEntries(ids.map((id) => [id, value[id]]));
       // As in v1, test the committed snapshot after a shared variable change.
-      if (index + 1 < route.visits.length && values[stage.watchId] >= stage.goal) enter(index + 1);
+      if (values[stage.watchId] >= stage.goal) advance();
       else showStatus();
     } else if (stage.dimension === '3d' && kind === 'pickups' && !failed) {
       const { run } = event.data;
@@ -145,7 +183,7 @@ export function mountMixed(host, status, documents, route, initial, phaser) {
         }
       }
       if (collected === stage.pickupGoal) {
-        if (change(stage.changeId, 'add', stage.delta)) enter(index + 1);
+        if (change(stage.changeId, 'add', stage.delta)) advance();
       } else showStatus();
     }
   });

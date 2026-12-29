@@ -14,9 +14,19 @@ export interface PickupRule {
   check?: { variableId: string; minimum: number };
 }
 
-export type Stage =
+export const MAX_BRANCHES = 6;
+export interface Branch {
+  id: string;
+  variableId: string;
+  op: 'gte' | 'lt' | 'eq';
+  value: number;
+  target: string;
+}
+export type Flow = { kind: 'end' } | { kind: 'choose'; branches: Branch[]; fallback: string };
+
+export type Stage = { flow?: Flow } & (
   | { id: string; dimension: '2d'; sceneId: string; watchId: string; goal: number }
-  | { id: string; dimension: '3d'; worldId: string; pickupGoal: number; changeId: string; delta: number; pickupRule?: PickupRule };
+  | { id: string; dimension: '3d'; worldId: string; pickupGoal: number; changeId: string; delta: number; pickupRule?: PickupRule });
 
 export interface World {
   id: string;
@@ -25,7 +35,7 @@ export interface World {
 
 export interface MixedProject {
   format: 'phaser-gui-tool-mixed';
-  version: 4;
+  version: 4 | 5;
   phaser: Project;
   worlds: World[];
   scoreId: string;
@@ -46,7 +56,10 @@ export function sharedVariableIds(project: MixedProject) {
   return [project.scoreId, project.hpId, ...project.sharedIds];
 }
 
-export function mixedTemplate(): MixedProject {
+export const mixedTemplate = () => buildTemplate(false);
+export const forkTemplate = () => buildTemplate(true);
+
+function buildTemplate(fork: boolean): MixedProject {
   const phaser = templateProject('topDown');
   phaser.name = 'Dimension Relay';
   const [score, hp] = phaser.variables;
@@ -71,6 +84,39 @@ export function mixedTemplate(): MixedProject {
     conditions: [], do: [{ kind: 'addVar', variableId: score.id, by: 1 }],
   }];
   phaser.scenes.push(returned);
+  if (fork) {
+    phaser.name = 'Forked Relay';
+    if (goal?.type === 'text') goal.props.text = 'Go left or right';
+    const finish = createScene('Summit', [
+      label('Title', 'Summit reached!', 125), label('Score readout', 'Score  ', 250, score.id),
+      label('Health readout', 'HP  ', 345, hp.id),
+    ]);
+    finish.backgroundColor = '#104536';
+    phaser.scenes.push(finish);
+    const worlds = ['Sunrise', 'Twilight'].map((name, i) => {
+      const project = padRun3D();
+      project.name = name;
+      const floor = project.nodes.find(node => node.id === 'floor');
+      if (floor) floor.color = i ? '#433360' : '#26504b';
+      return { id: newId(), project };
+    });
+    const home = twoStage(returned.id, score.id);
+    home.flow = { kind: 'end' };
+    const summit = twoStage(finish.id, score.id);
+    const visits = worlds.map(world => ({
+      ...threeStage(world.id, score.id, 1, 3),
+      pickupRule: { action: 'add' as const, variableId: score.id, amount: 2 },
+      flow: { kind: 'choose' as const, branches: [
+        { id: newId(), variableId: score.id, op: 'gte' as const, value: 15, target: summit.id },
+      ], fallback: home.id },
+    }));
+    const start = twoStage(firstScene, hp.id, 1);
+    start.flow = { kind: 'choose', branches: [
+      { id: newId(), variableId: score.id, op: 'gte', value: 10, target: visits[0].id },
+    ], fallback: visits[1].id };
+    return { format: 'phaser-gui-tool-mixed', version: 5, phaser, worlds,
+      scoreId: score.id, hpId: hp.id, sharedIds: [], stages: [start, ...visits, home, summit] };
+  }
   return {
     format: 'phaser-gui-tool-mixed', version: 4, phaser, worlds: [{ id: legacyWorldId, project: padRun3D() }],
     scoreId: score.id, hpId: hp.id, sharedIds: [],
@@ -86,10 +132,20 @@ function validStage(stage: Stage) {
     stage.pickupGoal > 0 && typeof stage.changeId === 'string' && Number.isFinite(stage.delta);
 }
 
+function validFlow(flow: Flow) {
+  if (flow?.kind === 'end') return true;
+  return flow?.kind === 'choose' && typeof flow.fallback === 'string' &&
+    Array.isArray(flow.branches) && flow.branches.length <= MAX_BRANCHES &&
+    flow.branches.every(b => typeof b?.id === 'string' && b.id.trim() &&
+      typeof b.variableId === 'string' && ['gte', 'lt', 'eq'].includes(b.op) &&
+      Number.isFinite(b.value) && typeof b.target === 'string') &&
+    new Set(flow.branches.map(b => b.id)).size === flow.branches.length;
+}
+
 export function parseMixed(raw: string): MixedProject {
   const doc = JSON.parse(raw);
-  if (doc?.format !== 'phaser-gui-tool-mixed' || ![1, 2, 3, 4].includes(doc.version))
-    throw new Error('Choose a mixed project file (version 1, 2, 3, or 4).');
+  if (doc?.format !== 'phaser-gui-tool-mixed' || ![1, 2, 3, 4, 5].includes(doc.version))
+    throw new Error('Choose a mixed project file (version 1–5).');
   const { scoreId, hpId } = doc;
   if (typeof scoreId !== 'string' || typeof hpId !== 'string') throw new Error('Invalid shared variable IDs.');
   let stages: Stage[] = doc.stages;
@@ -114,6 +170,9 @@ export function parseMixed(raw: string): MixedProject {
       !stages.every(validStage) || new Set(stages.map(s => s.id)).size !== stages.length)
     throw new Error(`Use 1–${MAX_STAGES} stages with unique IDs, numeric goals and positive whole pickup counts.`);
   for (const [i, stage] of stages.entries()) {
+    const flow = stage.flow;
+    if (flow !== undefined && (doc.version !== 5 || !validFlow(flow)))
+      throw new Error(`Stage ${i + 1} needs a valid version 5 route with unique branch IDs and finite comparisons.`);
     if (stage.dimension !== '3d' || stage.pickupRule === undefined) continue;
     const rule = stage.pickupRule;
     if (!rule || typeof rule.variableId !== 'string' || !['add', 'set'].includes(rule.action) ||
@@ -126,11 +185,12 @@ export function parseMixed(raw: string): MixedProject {
       !worlds.every(world => typeof world?.id === 'string' && world.id.trim()) ||
       new Set(worlds.map(world => world.id)).size !== worlds.length)
     throw new Error(`Use up to ${MAX_WORLDS} 3D worlds with unique IDs.`);
-  const sharedIds: string[] = doc.version === 4 ? doc.sharedIds : [];
+  const sharedIds: string[] = doc.version >= 4 ? doc.sharedIds : [];
   if (!Array.isArray(sharedIds) || !sharedIds.every(id => typeof id === 'string' && id))
     throw new Error('Invalid additional shared variable IDs.');
   const boundIds = new Set([scoreId, hpId, ...sharedIds, ...stages.map(s => s.dimension === '2d' ? s.watchId : s.changeId)]);
   for (const stage of stages) {
+    if (stage.flow?.kind === 'choose') for (const b of stage.flow.branches) boundIds.add(b.variableId);
     if (stage.dimension !== '3d' || !stage.pickupRule) continue;
     boundIds.add(stage.pickupRule.variableId);
     if (stage.pickupRule.check) boundIds.add(stage.pickupRule.check.variableId);
@@ -145,7 +205,7 @@ export function parseMixed(raw: string): MixedProject {
     }
   }
   return {
-    format: doc.format, version: 4, stages, scoreId, hpId, sharedIds,
+    format: doc.format, version: doc.version === 5 ? 5 : 4, stages, scoreId, hpId, sharedIds,
     phaser: parseProject(JSON.stringify(doc.phaser)),
     worlds: worlds.map(({ id, project }) => ({ id, project: parseProject3D(JSON.stringify(project)) })),
   };
@@ -165,12 +225,31 @@ export function mixedIssue(project: MixedProject) {
     if (!variable || !Number.isFinite(variable.value))
       return `Shared variable "${variable?.name ?? id}" is missing or non-numeric. Edit it in 2D or remove it from the shared list.`;
   }
-  if (stages.at(-1)?.dimension !== '2d') return 'End the route with a 2D scene.';
+  if (stages.at(-1)?.dimension === '3d' && !stages.at(-1)?.flow)
+    return 'Set the last 3D visit to End here or add a 2D scene.';
   if (!stages.some(s => s.dimension === '3d')) return 'Add a 3D visit to the route.';
+  const reached = new Set([stages[0].id]);
   for (const [i, stage] of stages.entries()) {
-    const previous = stages[i - 1];
+    const flow = stage.flow;
+    const previous = stages[i - 1]?.flow ? undefined : stages[i - 1];
+    const destinations = flow?.kind === 'choose'
+      ? [...flow.branches.map(b => b.target), flow.fallback]
+      : !flow && stages[i + 1] ? [stages[i + 1].id] : [];
+    if (flow?.kind === 'choose') {
+      for (const [n, branch] of flow.branches.entries()) {
+        if (!shared.includes(branch.variableId))
+          return `Stage ${i + 1}, choice ${n + 1} needs a shared numeric variable.`;
+      }
+      for (const [n, id] of destinations.entries()) {
+        if (!stages.slice(i + 1).some(s => s.id === id)) {
+          const edge = n === flow.branches.length ? 'fallback' : 'choice ' + (n + 1);
+          return `Stage ${i + 1} · ${edge} needs a later destination. Choose one, reorder stages or change the exit.`;
+        }
+      }
+    }
+    if (reached.has(stage.id)) for (const id of destinations) reached.add(id);
     if (stage.dimension === '2d') {
-      if (i < stages.length - 1 && !shared.includes(stage.watchId))
+      if (destinations.length && !shared.includes(stage.watchId))
         return `Stage ${i + 1} needs a shared numeric variable for its threshold.`;
       if (phaser.scenes.filter(s => s.id === stage.sceneId).length !== 1)
         return `Stage ${i + 1} needs an existing, unambiguous 2D scene.`;
@@ -194,4 +273,6 @@ export function mixedIssue(project: MixedProject) {
       if (pickups < stage.pickupGoal) return `Stage ${i + 1} has only ${pickups} collectibles. Lower its goal or add pickups.`;
     }
   }
+  const orphan = stages.findIndex(stage => !reached.has(stage.id));
+  if (orphan >= 0) return `Stage ${orphan + 1} is unreachable. Connect it from an earlier stage or remove it.`;
 }
