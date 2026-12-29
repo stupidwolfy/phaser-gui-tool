@@ -244,6 +244,7 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
           <p>Play runs from top to bottom. A 2D goal is checked after a shared value changes.
             Each 3D visit starts with fresh pickups. Finish in 2D.</p>
           {stages.map((stage, i) => {
+            const rule = stage.dimension === '3d' ? stage.pickupRule : undefined;
             const target = stage.dimension === '3d' && worlds.find(w => w.id === stage.worldId);
             const pickups = target ? target.project.nodes.filter(node => node.role === 'collectible').length : 0;
             return (
@@ -294,6 +295,46 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
                     </label>
                   </>}
                 </div>
+                {stage.dimension === '3d' && (rule ? <fieldset className="mixed-stage">
+                  <legend>On each pickup</legend>
+                  <p>Runs before the completion change, including on the last pickup.</p>
+                  <div className="mixed-editor__fields">
+                    <label>Pickup action
+                      <select value={rule.action} onChange={e => replaceStage({ ...stage,
+                        pickupRule: { ...rule, action: e.target.value === 'set' ? 'set' : 'add' } })}>
+                        <option value="add">Add</option>
+                        <option value="set">Set</option>
+                      </select>
+                    </label>
+                    <label>Pickup target
+                      <select value={rule.variableId} onChange={e => replaceStage({ ...stage,
+                        pickupRule: { ...rule, variableId: e.target.value } })}>{sharedOptions(rule.variableId)}</select>
+                    </label>
+                    <label>Pickup amount
+                      <NumberField key={rule.amount} label="Pickup amount" min={-1e9} max={1e9} step={0.1}
+                        value={rule.amount} onCommit={amount => replaceStage({ ...stage, pickupRule: { ...rule, amount } })} />
+                    </label>
+                    <label>Apply when
+                      <select value={rule.check?.variableId ?? ''} onChange={e => replaceStage({ ...stage,
+                        pickupRule: { ...rule, check: e.target.value ?
+                          { variableId: e.target.value, minimum: rule.check?.minimum ?? 0 } : undefined } })}>
+                        <option value="">Always</option>
+                        {sharedOptions(rule.check?.variableId ?? project.scoreId)}
+                      </select>
+                    </label>
+                    {rule.check && <label>Is at least
+                      <NumberField key={rule.check.minimum} label="Pickup minimum" min={-1e9} max={1e9} step={0.1}
+                        value={rule.check.minimum} onCommit={minimum => replaceStage({ ...stage,
+                          pickupRule: { ...rule, check: { variableId: rule.check!.variableId, minimum } } })} />
+                    </label>}
+                  </div>
+                  <div className="mixed-editor__toolbar">
+                    <button className="btn" onClick={() => replaceStage({ ...stage, pickupRule: undefined })}>Remove pickup rule</button>
+                  </div>
+                </fieldset> : <div className="mixed-editor__toolbar">
+                  <button className="btn" onClick={() => replaceStage({ ...stage,
+                    pickupRule: { action: 'add', variableId: project.scoreId, amount: 1 } })}>Add pickup rule</button>
+                </div>)}
                 <div className="mixed-editor__toolbar">
                   <button className="btn" disabled={!i} onClick={() => moveStage(i, -1)}>Move up</button>
                   <button className="btn" disabled={i === stages.length - 1} onClick={() => moveStage(i, 1)}>Move down</button>

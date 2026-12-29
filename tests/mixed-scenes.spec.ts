@@ -104,10 +104,11 @@ test('mixed editors save and reopen a single draft and project, with undo', asyn
   expect(await drafts()).toEqual(before);
 });
 
-for (const mode of ['v1', 'v2 repeat', 'distinct worlds', 'additional variable']) test(`real mixed Play and offline HTML hand off shared variables and restart (${mode})`, async ({ page, context, isMobile }, info) => {
+for (const mode of ['v1', 'v2 repeat', 'distinct worlds', 'additional variable', 'pickup rule']) test(`real mixed Play and offline HTML hand off shared variables and restart (${mode})`, async ({ page, context, isMobile }, info) => {
   const distinct = mode === 'distinct worlds';
   const revisit = mode === 'v2 repeat' || distinct;
-  const extra = mode === 'additional variable';
+  const pickup = mode === 'pickup rule';
+  const extra = mode === 'additional variable' || pickup;
   test.slow();
   await context.addInitScript(() => {
     const hud: Record<string, number> = {};
@@ -172,9 +173,42 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds', 'additional variable']
     await author.locator('label.field:has(> .field__label:text-is("Rule 1 check 1")) select')
       .selectOption({ label: 'Boosts' });
     const value = author.getByLabel('Rule 1 check 1 value', { exact: true });
-    await value.fill('3');
+    await value.fill(pickup ? '9' : '3');
     await value.press('Enter');
     await button('Back to route').click();
+  }
+  if (pickup) {
+    await button('Edit 3D scene').click();
+    const world = page.frameLocator('[title="3D scene editor"]');
+    const coins = world.getByRole('list', { name: 'Scene objects' }).getByRole('button', { name: /^Collectible/ });
+    const position = async (axis: string, value: string) => {
+      const field = world.getByRole('spinbutton', { name: 'Position ' + axis });
+      await field.fill(value);
+      await field.press('Enter');
+    };
+    // Two pickups on the northbound path, then turn east along the wall.
+    await coins.nth(1).click();
+    if (isMobile) await world.getByRole('button', { name: 'Inspector', exact: true }).click();
+    await position('X', '-4.5');
+    await position('Z', '-4.2');
+    if (isMobile) await world.getByRole('button', { name: 'Scene', exact: true }).click();
+    await coins.nth(2).click();
+    if (isMobile) await world.getByRole('button', { name: 'Inspector', exact: true }).click();
+    await position('Z', '-4');
+    await button('Back to route').click();
+    const visit = group(2);
+    await visit.getByLabel('Pickups to advance').selectOption('3');
+    await button('Add pickup rule').click();
+    await visit.getByLabel('Pickup target').selectOption({ label: 'Boosts' });
+    await visit.getByLabel('Apply when').selectOption({ label: 'HP' });
+    await visit.getByLabel('Pickup minimum').fill('4');
+    await visit.getByLabel('Pickup minimum').press('Enter');
+    await visit.getByLabel('Pickup amount').fill('2');
+    await visit.getByLabel('Pickup amount').press('Enter');
+    await button('Undo mixed edit').click();
+    await expect(visit.getByLabel('Pickup amount')).toHaveValue('1');
+    await button('Redo mixed edit').click();
+    await expect(visit.getByLabel('Pickup amount')).toHaveValue('2');
   }
   if (revisit) {
     await button('Add 2D stage').click();
@@ -236,6 +270,10 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds', 'additional variable']
     await expect(group(1).getByLabel('Advance when').locator('option:checked')).toHaveText('Boosts');
     await expect(group(2).getByLabel('Change by')).toHaveValue('2');
   }
+  if (pickup) {
+    await expect(group(2).getByLabel('Pickup target').locator('option:checked')).toHaveText('Boosts');
+    await expect(group(2).getByLabel('Pickup minimum')).toHaveValue('4');
+  }
   if (distinct) {
     await expect(page.getByText('Browser draft saved', { exact: false })).toBeVisible();
     await page.reload();
@@ -295,6 +333,19 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds', 'additional variable']
       await expect(stage.getByText('Score 0 / 5', { exact: true })).toBeVisible();
       const pickupUpdates = () => status.evaluate(() => (window as Window & { pickupUpdates?: number[] }).pickupUpdates ?? []);
       const updatesBeforeMove = distinct && visit === 1 ? (await pickupUpdates()).length : 0;
+      if (pickup) await status.evaluate(el => {
+        const history: string[] = [];
+        Object.assign(window, { historyOfValues: history });
+        new MutationObserver(() => history.push(el.textContent ?? '')).observe(el, { childList: true });
+        // Replay the actual second report, a late first report and a duplicate
+        // initial zero with the original sender, token and attempt.
+        window.addEventListener('message', event => {
+          if (!event.isTrusted || event.data?.kind !== 'pickups' || event.data.value !== 2) return;
+          for (const value of [2, 1, 0, 2]) window.dispatchEvent(new MessageEvent('message', {
+            source: event.source, data: { ...event.data, value },
+          }));
+        });
+      });
       const up = (cdp ? game : stage).getByRole('button', { name: 'Move up', exact: true });
       if (cdp) {
         // Wait for Chromium's hit target to be actionable before sending a
@@ -306,7 +357,25 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds', 'additional variable']
         });
       } else await host.keyboard.down('ArrowUp');
       try {
-        const next = extra ? 'Home · Score 1 · HP 4 · Boosts 3' : !revisit ? 'Home · Score 11 · HP 3' :
+        if (pickup) {
+          await expect(status).toHaveText('Pad Run 3D · Score 0 · HP 4 · Boosts 5', { timeout: 20_000 });
+          expect(await status.evaluate(() => (window as Window & { historyOfValues?: string[] }).historyOfValues))
+            .toContain('Pad Run 3D · Score 0 · HP 4 · Boosts 3');
+          await expect(stage.getByText('Score 2 / 5', { exact: true })).toBeVisible();
+          if (cdp) {
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            const right = game.getByRole('button', { name: 'Move right', exact: true });
+            await right.click({ trial: true });
+            const rect = (await right.boundingBox())!;
+            await cdp.send('Input.dispatchTouchEvent', {
+              type: 'touchStart', touchPoints: [{ id: 3, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }],
+            });
+          } else {
+            await host.keyboard.up('ArrowUp');
+            await host.keyboard.down('ArrowRight');
+          }
+        }
+        const next = pickup ? 'Home · Score 1 · HP 4 · Boosts 9' : extra ? 'Home · Score 1 · HP 4 · Boosts 3' : !revisit ? 'Home · Score 11 · HP 3' :
           visit === 0 ? `${distinct ? 'North Yard' : 'Pad Run 3D'} · Score 11 · HP 3` : 'Home · Score 12 · HP 5';
         await expect(status).toHaveText(next, { timeout: 20_000 });
         if (distinct && visit === 1)
@@ -326,7 +395,10 @@ for (const mode of ['v1', 'v2 repeat', 'distinct worlds', 'additional variable']
         throw error;
       } finally {
         if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-        else await host.keyboard.up('ArrowUp');
+        else {
+          await host.keyboard.up('ArrowUp');
+          if (pickup) await host.keyboard.up('ArrowRight');
+        }
       }
     }
     await cdp?.detach();
@@ -369,6 +441,11 @@ test('mixed route rejects duplicate stage IDs and lets authors repair missing bi
   await expect(play).toBeEnabled();
 
   archive.stages[0].id = original;
+  archive.stages[1].pickupRule = { variableId: archive.scoreId, action: 'add', amount: null };
+  await open();
+  await expect(page.getByRole('status').filter({ hasText: 'finite numbers' })).toBeVisible();
+  await expect(play).toBeEnabled();
+  delete archive.stages[1].pickupRule;
   archive.stages[0].sceneId = 'deleted';
   archive.stages[1].pickupGoal = 99;
   await open();
@@ -427,4 +504,55 @@ test('mixed route rejects duplicate stage IDs and lets authors repair missing bi
   await expect(page.getByRole('alert')).toContainText('Stage 2 needs a shared numeric variable');
   await page.getByRole('group', { name: /Stage 2/ }).getByLabel('Variable to change on completion').selectOption({ label: 'HP' });
   await expect(play).toBeEnabled();
+});
+
+test('pickup target and check can be repaired independently after unsharing', async ({ page, isMobile }) => {
+  await openMixed(page, isMobile);
+  const boosts = page.getByRole('checkbox', { name: 'Boosts', exact: true });
+  await boosts.check();
+  await page.getByRole('button', { name: 'Add pickup rule' }).click();
+  await page.getByLabel('Pickup action').selectOption('set');
+  await page.getByLabel('Pickup target').selectOption({ label: 'Boosts' });
+  await page.getByLabel('Apply when').selectOption({ label: 'Boosts' });
+  await boosts.uncheck();
+  await expect(page.getByRole('alert')).toContainText('shared pickup target');
+  await expect(page.getByRole('button', { name: 'Play mixed game' })).toBeDisabled();
+  await page.getByLabel('Pickup target').selectOption({ label: 'Score' });
+  await expect(page.getByRole('alert')).toContainText('shared pickup check');
+  await expect(page.getByRole('button', { name: 'Export mixed HTML' })).toBeDisabled();
+  await page.getByLabel('Apply when').selectOption({ label: 'Always' });
+  await expect(page.getByRole('button', { name: 'Play mixed game' })).toBeEnabled();
+  await expect(page.getByText('Browser draft saved', { exact: false })).toBeVisible();
+  await page.reload();
+  await openMixed(page, isMobile);
+  await expect(page.getByLabel('Pickup action')).toHaveValue('set');
+  await page.getByRole('button', { name: 'Remove pickup rule' }).click();
+  await expect(page.getByRole('button', { name: 'Add pickup rule' })).toBeVisible();
+});
+
+test('pickup snapshots handle gaps, a local restart, conditions and final Set before completion', async ({ page }) => {
+  // Exercise the real session bridge with small scripted senders to force
+  // reports that are difficult to produce with the normal renderer.
+  const session = await readFile('src/mixed/session.js', 'utf8');
+  await page.setContent('<main><div class="three-game-hud"></div></main><strong></strong>');
+  const visit = { dimension: '3d', pickupGoal: 3, pickupCount: 5, changeId: 'n', delta: 1 };
+  const route = { labels: [['n', 'Count']], visits: [
+    { ...visit, documentIndex: 0, name: 'First', pickupRule: { action: 'add', amount: 2, variableId: 'n' } },
+    { ...visit, documentIndex: 1, name: 'Second', pickupRule: {
+      action: 'set', amount: 42, variableId: 'n', check: { variableId: 'n', minimum: 11 },
+    } },
+    { ...visit, documentIndex: 1, name: 'Third', pickupRule: {
+      action: 'set', amount: -1, variableId: 'n', check: { variableId: 'n', minimum: 44 },
+    } },
+    { dimension: '2d', documentIndex: 2, name: 'End' },
+  ] };
+  const sender = (counts: number[]) => '<head><script>' +
+    JSON.stringify(counts) + '.forEach(n => window.mixedRun.send("pickups", n))</script></head>';
+  const docs = [sender([0, 2, 0, 1, 1, 5]), sender([0, 3]), '<head></head>'];
+  await page.addScriptTag({ type: 'module', content: session +
+    `\nmountMixed(document.querySelector('main'), document.querySelector('strong'), ${JSON.stringify(docs)},
+      ${JSON.stringify(route)}, [['n',0]], '');` });
+  // 2 + 3 actual pickups, then +1, then Set 42 and +1. The last check fails, leaving only +1.
+  await expect(page.locator('strong')).toHaveText('End · Count 44');
+  await expect(page.locator('main > iframe')).toHaveCount(1);
 });

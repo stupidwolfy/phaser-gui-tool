@@ -6,6 +6,9 @@ export function mountMixed(host, status, documents, route, initial, phaser) {
   let index;
   let stage;
   let values;
+  let attempt;
+  let collected;
+  let failed;
   const ids = route.labels.map(([id]) => id);
   const touchHud = host.querySelector('.three-game-hud');
   const coarsePointer = matchMedia('(pointer: coarse)');
@@ -21,12 +24,22 @@ export function mountMixed(host, status, documents, route, initial, phaser) {
     frame?.remove();
     index = next;
     stage = route.visits[index];
+    attempt = 0;
+    collected = 0;
+    failed = false;
     touchHud.hidden = true;
     token = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
     const source = documents[stage.documentIndex];
     const boot = `<script>
-      window.mixedRun = { values: Object.fromEntries(${scriptJSON(Object.entries(values))}), send: (kind, value) =>
-        parent.postMessage({ token: ${scriptJSON(token)}, kind, value }, '*') };
+      // mountGame reports zero exactly once on startup and each local Restart.
+      // Tag it here so replayed zero messages cannot reset the parent's counter.
+      window.mixedRun = (() => {
+        let run = 0;
+        return { values: Object.fromEntries(${scriptJSON(Object.entries(values))}), send(kind, value) {
+          if (kind === 'pickups' && value === 0) run++;
+          parent.postMessage({ token: ${scriptJSON(token)}, kind, value, run }, '*');
+        } };
+      })();
       // A held key from the previous realm must get a fresh press here.
       window.addEventListener('keydown', (event) => {
         if (event.repeat) { event.preventDefault(); event.stopImmediatePropagation(); }
@@ -92,6 +105,17 @@ export function mountMixed(host, status, documents, route, initial, phaser) {
     if (stage.dimension === '3d') sendInput('blur');
   });
 
+  function change(id, action, amount) {
+    const next = action === 'set' ? amount : values[id] + amount;
+    if (!Number.isFinite(next)) {
+      failed = true;
+      status.textContent = 'The shared variable change is outside the numeric range. Restart game to try again.';
+      return false;
+    }
+    values[id] = next;
+    return true;
+  }
+
   window.addEventListener('message', (event) => {
     if (event.source !== frame?.contentWindow || event.data?.token !== token) return;
     const { kind, value } = event.data;
@@ -100,16 +124,29 @@ export function mountMixed(host, status, documents, route, initial, phaser) {
       // As in v1, test the committed snapshot after a shared variable change.
       if (index + 1 < route.visits.length && values[stage.watchId] >= stage.goal) enter(index + 1);
       else showStatus();
-    } else if (stage.dimension === '3d' && kind === 'pickups' && Number.isInteger(value)) {
-      if (value >= stage.pickupGoal) {
-        const next = values[stage.changeId] + stage.delta;
-        if (!Number.isFinite(next)) {
-          status.textContent = 'The shared variable change is outside the numeric range. Restart to try again.';
-          return;
+    } else if (stage.dimension === '3d' && kind === 'pickups' && !failed) {
+      const { run } = event.data;
+      if (!Number.isSafeInteger(run) || run < 1 || run < attempt ||
+          !Number.isSafeInteger(value) || value < 0 || value > stage.pickupCount) return;
+      if (run > attempt) {
+        attempt = run;
+        collected = 0;
+        touchHud.hidden = false;
+      }
+      if (value <= collected) return;
+
+      // Reports are cumulative. Evaluate each unseen pickup against the result
+      // of the preceding one, stopping at the visit goal even on a jump.
+      const rule = stage.pickupRule;
+      while (collected < value && collected < stage.pickupGoal) {
+        collected++;
+        if (rule && (!rule.check || values[rule.check.variableId] >= rule.check.minimum)) {
+          if (!change(rule.variableId, rule.action, rule.amount)) return;
         }
-        values[stage.changeId] = next;
-        enter(index + 1);
-      } else touchHud.hidden = false;
+      }
+      if (collected === stage.pickupGoal) {
+        if (change(stage.changeId, 'add', stage.delta)) enter(index + 1);
+      } else showStatus();
     }
   });
 
