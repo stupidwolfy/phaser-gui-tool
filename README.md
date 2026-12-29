@@ -47,6 +47,14 @@ Under **3D worlds**, add or duplicate a world, choose one to edit, and rename
 it in the 3D editor's **Project name** field. Each world owns its scene and
 asset library. Select a world, pickup goal, and one shared variable to change
 on each 3D visit's completion. Enter a positive or negative change, or zero.
+
+Choose **Add pickup rule** on a 3D visit to Add to or Set a shared number
+each time a collectible disappears. **Apply when** can require another shared
+number (or the same one) to meet a minimum. The header shows the live values.
+The last pickup runs before the completion change. The world's **Restart**
+restores its collectibles and keeps shared values, so collecting again can
+earn the reward again. **Restart game** resets the whole route.
+
 Removing a world leaves its visits marked for repair. Use Undo to restore it,
 or select another world for those visits.
 

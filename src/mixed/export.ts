@@ -41,7 +41,8 @@ export async function mixedGameHtml(project: MixedProject) {
   ]);
   const documents = [...worldHtml, ...scenes.map(phaserStage)];
   const visits = stages.map(stage => stage.dimension === '3d'
-    ? { ...stage, name: worldProjects[worldIds.indexOf(stage.worldId)].name, documentIndex: worldIds.indexOf(stage.worldId) }
+    ? { ...stage, name: worldProjects[worldIds.indexOf(stage.worldId)].name, documentIndex: worldIds.indexOf(stage.worldId),
+        pickupCount: worldProjects[worldIds.indexOf(stage.worldId)].nodes.filter(node => node.role === 'collectible').length }
     : { ...stage, name: phaser.scenes.find(s => s.id === stage.sceneId)!.name,
         documentIndex: scenes.indexOf(stage.sceneId) + worldHtml.length });
   return `<!doctype html>
