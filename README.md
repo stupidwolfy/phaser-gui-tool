@@ -65,6 +65,12 @@ link blocks Play and export until repaired. Every stage needs a path from
 stage 1. The editor checks connections, but cannot prove a game can earn
 enough points or that an earlier condition never masks a later one.
 
+During **Play mixed game**, open **Route debugger** to see the current stage
+and recent decisions. Each decision shows the committed shared values, the
+ordered checks that ran, any later checks skipped after the first match, and
+the selected destination or ending. **Restart game** clears the history.
+The panel is available in the editor during Play.
+
 Under **3D worlds**, add or duplicate a world, choose one to edit, and rename
 it in the 3D editor's **Project name** field. Each world owns its scene and
 asset library. Select a world, pickup goal, and one shared variable to change

@@ -23,7 +23,7 @@ function localPhaser() {
 
 const embed = (value: unknown) => JSON.stringify(value).replaceAll('<', '\\u003c');
 
-export async function mixedGameHtml(project: MixedProject) {
+export async function mixedGameHtml(project: MixedProject, debugSession?: string) {
   const issue = mixedIssue(project);
   if (issue) throw new Error(issue);
   const { phaser, worlds, scoreId, hpId, stages } = project;
@@ -45,6 +45,9 @@ export async function mixedGameHtml(project: MixedProject) {
         pickupCount: worldProjects[worldIds.indexOf(stage.worldId)].nodes.filter(node => node.role === 'collectible').length }
     : { ...stage, name: phaser.scenes.find(s => s.id === stage.sceneId)!.name,
         documentIndex: scenes.indexOf(stage.sceneId) + worldHtml.length });
+  const report = debugSession ? `, event => parent.postMessage({
+    mixedRouteDebug: ${embed(debugSession)}, event
+  }, ${embed(location.origin === 'null' ? '*' : location.origin)})` : '';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mixed game</title><link rel="icon" href="data:,">
@@ -64,7 +67,7 @@ ${touchStyle}
 <script type="module">
 ${sessionSource.replaceAll('</script', '<\\/script')}
 const restart = mountMixed(document.querySelector('main'), document.querySelector('strong'),
-  ${embed(documents)}, ${embed({ labels, visits })}, ${embed(initial)}, ${embed(runtime)});
+  ${embed(documents)}, ${embed({ labels, visits })}, ${embed(initial)}, ${embed(runtime)}${report});
 document.querySelector('button').addEventListener('click', restart);
 </script></body></html>`;
 }

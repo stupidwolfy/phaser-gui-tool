@@ -534,7 +534,6 @@ test('pickup snapshots handle gaps, a local restart, conditions and final Set be
   // Exercise the real session bridge with small scripted senders to force
   // reports that are difficult to produce with the normal renderer.
   const session = await readFile('src/mixed/session.js', 'utf8');
-  await page.setContent('<main><div class="three-game-hud"></div></main><strong></strong>');
   const visit = { dimension: '3d', pickupGoal: 3, pickupCount: 5, changeId: 'n', delta: 1 };
   const route = { labels: [['n', 'Count']], visits: [
     { ...visit, documentIndex: 0, name: 'First', pickupRule: { action: 'add', amount: 2, variableId: 'n' } },
@@ -549,9 +548,15 @@ test('pickup snapshots handle gaps, a local restart, conditions and final Set be
   const sender = (counts: number[]) => '<head><script>' +
     JSON.stringify(counts) + '.forEach(n => window.mixedRun.send("pickups", n))</script></head>';
   const docs = [sender([0, 2, 0, 1, 1, 5]), sender([0, 3]), '<head></head>'];
-  await page.addScriptTag({ type: 'module', content: session +
+  const script = session +
     `\nmountMixed(document.querySelector('main'), document.querySelector('strong'), ${JSON.stringify(docs)},
-      ${JSON.stringify(route)}, [['n',0]], '');` });
+      ${JSON.stringify(route)}, [['n',0]], '');`;
+  await page.route('**/mixed-pickup-fixture', route => route.fulfill({
+    contentType: 'text/html; charset=utf-8',
+    body: `<!doctype html><main><div class="three-game-hud"></div></main><strong></strong>
+      <script type="module">${script.replaceAll('</script', '<\\/script')}</script>`,
+  }));
+  await page.goto('mixed-pickup-fixture');
   // 2 + 3 actual pickups, then +1, then Set 42 and +1. The last check fails, leaving only +1.
   await expect(page.locator('strong')).toHaveText('End · Count 44');
   await expect(page.locator('main > iframe')).toHaveCount(1);

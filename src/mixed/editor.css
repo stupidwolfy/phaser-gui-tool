@@ -40,3 +40,13 @@
 .mixed-map li { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px; border-left: 3px solid #58e7bc; margin-bottom: 4px; background: #213043; overflow-wrap: anywhere; }
 .mixed-map a { color: #b9ddff; }
 .mixed-exit { border-top: 1px solid #60728a; margin-top: 12px; padding-top: 12px; }
+.mixed-debugger {
+  flex: 0 1 auto;
+  max-height: 33%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-top: 1px solid #60728a;
+  padding: 8px 12px;
+}
+.mixed-debugger :is(h2, h3, p) { margin: 4px 0; }
+.mixed-debugger > ol > li { margin: 8px 0; }
