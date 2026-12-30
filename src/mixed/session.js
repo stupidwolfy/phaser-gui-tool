@@ -1,24 +1,29 @@
 // Resolve the first match against one committed snapshot.
-export function nextVisit(visits, index, values) {
+export function nextVisit(visits, index, values, report) {
   const flow = visits[index].flow;
-  if (!flow) return index + 1 < visits.length ? index + 1 : null;
-  if (flow.kind === 'end') return null;
+  const resolve = (destination, reason, evaluated) => {
+    report?.({ destination, reason, evaluated });
+    return destination;
+  };
+  if (!flow) return index + 1 < visits.length ? resolve(index + 1, 'next') : resolve(null, 'last-stage');
+  if (flow.kind === 'end') return resolve(null, 'explicit-end');
+  const evaluated = report ? [] : undefined;
   const match = flow.branches.find(({ variableId, op, value }) => {
     const current = values[variableId];
-    if (!Number.isFinite(current)) return false;
-    if (op === 'gte') return current >= value;
-    if (op === 'lt') return current < value;
-    return op === 'eq' && current === value;
+    const matches = Number.isFinite(current) &&
+      (op === 'gte' ? current >= value : op === 'lt' ? current < value : op === 'eq' && current === value);
+    evaluated?.push(matches);
+    return matches;
   });
   const id = match ? match.target : flow.fallback;
   const target = visits.findIndex(visit => visit.id === id);
   if (target <= index) throw new Error('Choose a later destination for this stage.');
-  return target;
+  return resolve(target, match ? 'first-match' : 'fallback', evaluated);
 }
 
 // Both Play and the exported HTML use this session. Each renderer owns its
 // input and teardown through a sandboxed document with a single active frame.
-export function mountMixed(host, status, documents, route, initial, phaser) {
+export function mountMixed(host, status, documents, route, initial, phaser, debug) {
   let frame;
   let token;
   let index;
@@ -38,8 +43,18 @@ export function mountMixed(host, status, documents, route, initial, phaser) {
   }
 
   const ending = document.createElement('h2');
+  function isPlayableEnding() {
+    return stage.dimension === '2d' &&
+      (stage.flow?.kind === 'end' || (!stage.flow && index === route.visits.length - 1));
+  }
+
+  function reportDecision(trigger) {
+    return decision => debug({ kind: 'decision', source: index, trigger, values: { ...values }, ...decision });
+  }
+
   function advance() {
-    const next = nextVisit(route.visits, index, values);
+    const report = debug && !isPlayableEnding() ? reportDecision(stage.dimension === '3d' ? 'pickups' : 'threshold') : undefined;
+    const next = nextVisit(route.visits, index, values, report);
     if (next !== null) return enter(next);
     showStatus();
     // Final 2D scenes stay playable. Retire a completed 3D renderer so a
@@ -102,6 +117,11 @@ export function mountMixed(host, status, documents, route, initial, phaser) {
     host.append(child);
     if (!coarsePointer.matches) child.focus();
     showStatus();
+    if (debug) {
+      debug({ kind: 'visit', index });
+      // A terminal 2D scene has no exit goal and stays playable on arrival.
+      if (isPlayableEnding()) nextVisit(route.visits, index, values, reportDecision('arrival'));
+    }
   }
 
   function sendInput(type, key) {
@@ -190,6 +210,7 @@ export function mountMixed(host, status, documents, route, initial, phaser) {
 
   const restart = () => {
     values = Object.fromEntries(initial);
+    debug?.({ kind: 'reset' });
     enter(0);
   };
   restart();

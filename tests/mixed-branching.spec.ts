@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { expect, test, type FrameLocator, type Page } from '@playwright/test';
 import { EditorPage } from './helpers/editor';
+import { recordRouteEvent } from '../src/mixed/routeTrace';
 
 async function openMixed(page: Page, mobile: boolean) {
   const editor = await EditorPage.open(page, mobile);
@@ -77,6 +78,7 @@ for (const offline of [false, true]) test(`mixed branches take both paths in ${o
     await button(page, 'Export mixed HTML').click();
     const html = info.outputPath('fork.html');
     await (await downloading).saveAs(html);
+    expect(await readFile(html, 'utf8')).not.toContain('mixedRouteDebug');
     host = await context.newPage();
     host.on('request', request => { if (/^https?:/.test(request.url())) requests.push(request.url()); });
     await context.setOffline(true);
@@ -84,12 +86,15 @@ for (const offline of [false, true]) test(`mixed branches take both paths in ${o
     game = host;
   } else {
     await button(page, 'Play mixed game').click();
+    await button(page, 'Route debugger').click();
     game = page.frameLocator('[title="Mixed game"]');
   }
   const cdp = isMobile ? await context.newCDPSession(host) : null;
   const active = game.frameLocator('main > iframe');
   const status = game.getByRole('status');
   const canvas = active.locator('canvas');
+  const debuggerPanel = page.getByRole('complementary', { name: 'Route debugger' });
+  const decisions = debuggerPanel.getByRole('list', { name: 'Recent decisions' }).locator(':scope > li');
   async function hold(key: string, x: number, y: number, outcome: string) {
     const previous = await game.locator('main > iframe').elementHandle();
     if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
@@ -105,21 +110,55 @@ for (const offline of [false, true]) test(`mixed branches take both paths in ${o
   }
   for (const east of [true, false]) {
     await expect(status).toHaveText('PadRun · Score 0 · HP 3');
+    if (!offline) {
+      await expect(debuggerPanel).toContainText('Current stage 1 · 2D · PadRun');
+      await expect(decisions).toHaveCount(0);
+    }
     await expect(canvas).toBeVisible();
     const box = (await canvas.boundingBox())!;
     if (!cdp) await canvas.click({ position: { x: box.width / 2, y: box.height / 2 } });
     await hold(east ? 'ArrowRight' : 'ArrowLeft', box.x + box.width * (east ? 243 : 81) / 960,
       box.y + box.height * 378 / 540, east ? 'Sunrise · Score 10 · HP 4' : 'Twilight · Score -5 · HP 2');
+    if (!offline) {
+      await expect(decisions).toHaveCount(1);
+      await expect(decisions.first()).toContainText(east ? 'First match → 2 · 3D · Sunrise' : 'Fallback → 3 · 3D · Twilight');
+      await expect(decisions.first()).toContainText(east ? 'Committed values · Score 10 · HP 4' : 'Committed values · Score -5 · HP 2');
+      const checks = decisions.first().getByRole('list', { name: 'Choices in priority order' }).getByRole('listitem');
+      await expect(checks.nth(0)).toContainText(east ? 'True' : 'False');
+      await expect(checks.nth(1)).toContainText(east ? 'Not evaluated' : 'False');
+    }
     await expect(active.getByText('Score 0 / 5', { exact: true })).toBeVisible();
     const up = (cdp ? game : active).getByRole('button', { name: 'Move up', exact: true });
     if (cdp) await up.click({ trial: true });
     const pad = await up.boundingBox();
     await hold('ArrowUp', pad ? pad.x + pad.width / 2 : 0, pad ? pad.y + pad.height / 2 : 0,
       east ? 'Summit · Score 15 · HP 4' : 'Home · Score 1 · HP 2');
+    if (!offline) {
+      await expect(decisions).toHaveCount(3);
+      await expect(decisions.nth(0)).toContainText(east ? 'End of route' : 'Explicit ending');
+      await expect(decisions.nth(1)).toContainText(east ? 'First match → 5 · 2D · Summit' : 'Fallback → 4 · 2D · Home');
+      await expect(decisions.nth(1)).toContainText(east ? 'Committed values · Score 15 · HP 4' : 'Committed values · Score 0 · HP 2');
+    }
     await expect(canvas).toBeVisible();
     await game.getByRole('button', { name: 'Restart game' }).click();
   }
   await expect(status).toHaveText('PadRun · Score 0 · HP 3');
+  if (!offline) {
+    await expect(decisions).toHaveCount(0);
+    await button(page, 'Stop mixed game').click();
+    await stage(page, 1).getByRole('group', { name: 'Choice 2' }).getByText('Higher priority').click();
+    await button(page, 'Play mixed game').click();
+    await button(page, 'Route debugger').click();
+    await expect(canvas).toBeVisible();
+    const box = (await canvas.boundingBox())!;
+    if (!cdp) await canvas.click({ position: { x: box.width / 2, y: box.height / 2 } });
+    await hold('ArrowRight', box.x + box.width * 243 / 960, box.y + box.height * 378 / 540,
+      'Twilight · Score 10 · HP 4');
+    await expect(decisions.first()).toContainText('First match → 3 · 3D · Twilight');
+    const checks = decisions.first().getByRole('list', { name: 'Choices in priority order' }).getByRole('listitem');
+    await expect(checks.nth(0)).toContainText('True');
+    await expect(checks.nth(1)).toContainText('Not evaluated');
+  }
   await cdp?.detach();
   expect(requests).toEqual([]);
 });
@@ -173,36 +212,76 @@ test('pure branch decisions respect priority, equality, fallback and forward-onl
     { id: 'zero' }, { id: 'one' }, { id: 'many' }, { id: 'cold', flow: { kind: 'end' } }];
   expect([-1, 0, 1, 2].map(n => nextVisit(visits, 0, { n }))).toEqual([4, 1, 2, 3]);
   expect(nextVisit(visits, 4, {})).toBeNull();
+  const report = (decision: unknown) => decisions.push(decision);
+  const decisions: unknown[] = [];
+  expect(nextVisit(visits, 0, { n: 1 }, report)).toBe(2);
+  expect(nextVisit(visits, 0, { n: 0 }, report)).toBe(1);
+  expect(nextVisit(visits, 4, {}, report)).toBeNull();
+  expect(decisions).toEqual([
+    { reason: 'first-match', destination: 2, evaluated: [false, true] },
+    { reason: 'fallback', destination: 1, evaluated: [false, false, false] },
+    { reason: 'explicit-end', destination: null, evaluated: undefined },
+  ]);
   branches[0].target = 'origin';
   expect(() => nextVisit(visits, 0, { n: -1 })).toThrow('later destination');
 });
 
+test('route debugger retains only the latest decisions and resets the visit', () => {
+  let history = recordRouteEvent({ index: 6, history: [] }, { kind: 'visit', index: 7 });
+  for (let n = 0; n < 24; n++)
+    history = recordRouteEvent(history, {
+      kind: 'decision', source: 7, destination: null, reason: 'explicit-end', trigger: 'arrival', values: { n },
+    });
+  expect(history.index).toBe(7);
+  expect(history.history.map(event => event.values.n)).toEqual(Array.from({ length: 20 }, (_, i) => 23 - i));
+  expect(recordRouteEvent(history, { kind: 'reset' })).toEqual({ index: 0, history: [] });
+});
+
 test('terminal 3D commits once, retires the sandbox and ignores stale reports after restart', async ({ page }) => {
   const session = await readFile('src/mixed/session.js', 'utf8');
-  await page.setContent('<main><div class="three-game-hud"></div></main><strong></strong><button>Restart game</button>');
   const visit = { id: 'end', dimension: '3d', name: 'Finish', documentIndex: 0, flow: { kind: 'end' },
     pickupGoal: 1, pickupCount: 1, changeId: 'n', delta: 3, pickupRule: { variableId: 'n', action: 'add', amount: 2 } };
-  // Like mountGame, announce the initial attempt with a zero count.
-  const doc = '<head><script>mixedRun.send("pickups",0)</script></head><body><button onclick="mixedRun.send(\'pickups\',1)">Collect</button></body>';
-  await page.addScriptTag({ type: 'module', content: session + `
+  // The renderer can retire in the same task as its final report. Request
+  // that report from the parent so the test holds no handle in the old frame.
+  const doc = `<head><script>
+    mixedRun.send('pickups', 0);
+    window.addEventListener('message', e => {
+      if (e.source === parent && e.data === 'collect') mixedRun.send('pickups', 1);
+    });
+  </script></head><body>Ready</body>`;
+  const script = session + `
     let old;
     window.addEventListener('message', e => { if (e.data?.kind === 'pickups' && e.data.value === 1) old = e; });
+    const output = document.querySelector('output');
     const restart = mountMixed(document.querySelector('main'), document.querySelector('strong'),
-      [${JSON.stringify(doc)}], { labels: [['n', 'Count']], visits: [${JSON.stringify(visit)}] }, [['n',0]], '');
+      [${JSON.stringify(doc)}], { labels: [['n', 'Count']], visits: [${JSON.stringify(visit)}] }, [['n',0]], '',
+      event => {
+        if (event.kind === 'reset') output.textContent = '';
+        if (event.kind === 'decision') output.textContent = event.reason + ' · ' + event.values.n;
+      });
     document.querySelector('button').onclick = () => {
       restart();
       window.dispatchEvent(new MessageEvent('message', { source: old.source, data: old.data }));
       window.dispatchEvent(new MessageEvent('message', { source: document.querySelector('iframe').contentWindow, data: old.data }));
     };
-  ` });
-  await page.frameLocator('iframe').getByText('Collect').click();
+  `;
+  await page.route('**/mixed-terminal-fixture', route => route.fulfill({
+    contentType: 'text/html; charset=utf-8',
+    body: `<!doctype html><main><div class="three-game-hud"></div></main><strong></strong><output></output>
+      <button>Restart game</button><script type="module">${script.replaceAll('</script', '<\\/script')}</script>`,
+  }));
+  await page.goto('mixed-terminal-fixture');
+  await expect(page.frameLocator('iframe').getByText('Ready')).toBeVisible();
+  await page.locator('iframe').evaluate(frame => (frame as HTMLIFrameElement).contentWindow!.postMessage('collect', '*'));
   await expect(page.locator('strong')).toHaveText('Finish · Count 5');
   await expect(page.locator('iframe')).toHaveCount(0);
   await expect(page.getByRole('heading')).toHaveText('Finish complete');
+  await expect(page.locator('output')).toHaveText('explicit-end · 5');
   await button(page, 'Restart game').click();
   await expect(page.locator('strong')).toHaveText('Finish · Count 0');
   await expect(page.locator('iframe')).toHaveCount(1);
   await expect(page.getByRole('heading')).toHaveCount(0);
+  await expect(page.locator('output')).toBeEmpty();
 });
 
 test('a visually authored final 3D world finishes on the actual pickup and restarts', async ({ page, context, isMobile }) => {
@@ -225,7 +304,10 @@ test('a visually authored final 3D world finishes on the actual pickup and resta
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchStart', touchPoints: [{ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }],
     });
-  } else await page.keyboard.down('ArrowUp');
+  } else {
+    await world.getByLabel('3D game viewport').click();
+    await page.keyboard.down('ArrowUp');
+  }
   try {
     await expect(game.getByRole('heading')).toHaveText('Pad Run 3D complete');
     await expect(game.getByRole('status')).toHaveText('Pad Run 3D · Score 1 · HP 2');

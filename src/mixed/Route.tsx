@@ -2,9 +2,9 @@ import { newId } from '../core/schema';
 import { NumberField } from '../three/Inspector3D';
 import { MAX_BRANCHES, sharedVariableIds, type Branch, type Flow, type MixedProject } from './model';
 
-const tests = { gte: '≥', lt: '<', eq: '=' };
+export const comparisons = { gte: '≥', lt: '<', eq: '=' };
 
-function stageName(project: MixedProject, index: number) {
+export function stageName(project: MixedProject, index: number) {
   const stage = project.stages[index];
   if (!stage) return 'Missing stage';
   const name = stage.dimension === '2d'
@@ -13,7 +13,7 @@ function stageName(project: MixedProject, index: number) {
   return `${index + 1} · ${stage.dimension.toUpperCase()} · ${name ?? 'Missing'}`;
 }
 
-function variableName(project: MixedProject, id: string) {
+export function variableName(project: MixedProject, id: string) {
   if (id === project.scoreId) return 'Score';
   if (id === project.hpId) return 'HP';
   return project.phaser.variables.find(v => v.id === id)?.name ?? 'Missing variable';
@@ -30,7 +30,7 @@ export function Overview({ project }: { project: MixedProject }) {
       <strong>{link(id)}</strong>
       {flow?.kind === 'choose' ? <>
         {flow.branches.map((b, n) => <span key={b.id}>
-          {n + 1}. {variableName(project, b.variableId)} {tests[b.op]} {b.value} → {link(b.target)}
+          {n + 1}. {variableName(project, b.variableId)} {comparisons[b.op]} {b.value} → {link(b.target)}
         </span>)}
         <span>Otherwise → {link(flow.fallback)}</span>
       </> : !flow && stages[i + 1] ? <span>→ {link(stages[i + 1].id)}</span> : <span>End</span>}

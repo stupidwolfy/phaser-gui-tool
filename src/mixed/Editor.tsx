@@ -7,6 +7,7 @@ import { padRun3D } from '../three/model';
 import type { Dimension, EditorConnection } from './editorBridge';
 import { MAX_STAGES, MAX_WORLDS, forkTemplate, mixedIssue, mixedTemplate, parseMixed, sharedVariableIds, threeStage, twoStage, type MixedProject, type Stage } from './model';
 import { ExitEditor, Overview } from './Route';
+import { MixedPlay } from './PlayDebugger';
 import './editor.css';
 
 const draftKey = 'phaser-gui-tool:mixed:draft:v1';
@@ -21,7 +22,8 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
   const [dirty, setDirty] = useState(false);
   const [dimension, setDimension] = useState<Dimension | null>(null);
   const [worldSelection, setWorldSelection] = useState('');
-  const [game, setGame] = useState('');
+  const [game, setGame] = useState<{ html: string; session: string }>();
+  const [showDebug, setShowDebug] = useState(false);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -132,11 +134,15 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
     setNotice('');
     try {
       const { mixedGameHtml } = await import('./export');
-      const html = await mixedGameHtml(project);
+      const session = exportFile ? undefined : newId();
+      const html = await mixedGameHtml(project, session);
       if (exportFile) {
         downloadFile(html, 'mixed-game.html', 'text/html');
         setNotice('Download requested. Check your downloads.');
-      } else setGame(html);
+      } else if (session) {
+        setShowDebug(false);
+        setGame({ html, session });
+      }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Could not build the mixed game.');
     } finally {
@@ -191,7 +197,10 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
       <header className="mixed-editor__toolbar">
         <h1>Mixed scenes</h1>
         {dimension ? <button className="btn" onClick={() => setDimension(null)}>Back to route</button> : game ? (
-          <button className="btn" onClick={() => setGame('')}>Stop mixed game</button>
+          <>
+            <button className="btn" onClick={() => setGame(undefined)}>Stop mixed game</button>
+            <button className="btn" aria-pressed={showDebug} onClick={() => setShowDebug(open => !open)}>Route debugger</button>
+          </>
         ) : <>
           <button className="btn" disabled={busy} onClick={onBack}>Back to 2D workspace</button>
           <button className="btn" disabled={busy} onClick={save}>Save mixed project</button>
@@ -212,7 +221,7 @@ export default function MixedEditor({ active, onBack }: { active: boolean; onBac
       {dimension && editorUrl ? (
         <iframe key={dimension} ref={frame} title={`${dimension.toUpperCase()} scene editor`} src={editorUrl} />
       ) : game ? (
-        <iframe title="Mixed game" sandbox="allow-scripts" srcDoc={game} />
+        <MixedPlay key={game.session} {...game} project={project} showDebug={showDebug} />
       ) : (
         <main className="mixed-editor__route">
           <h2>Scene route</h2>
