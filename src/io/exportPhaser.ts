@@ -5833,9 +5833,9 @@ function runnableHtml(project: Project, phaserSrc?: string, session?: DebugRun, 
   const { scenes, ctx, boot, physics, touch, rules, labels, effects, settings } =
     prepare(project);
   if (session) ctx.previewSession = session;
-  // Mixed stages boot inside a new sandboxed frame. Touch capability detection
-  // can miss that frame at startup, even when native touch reaches its canvas.
-  const gameOptions = preBoot && touch ? `  input: { touch: true },\n${preBoot}` : preBoot;
+  // Play and mixed stages can boot inside a new sandboxed frame. Enable input
+  // for authored touch controls even if capability detection misses that frame.
+  const gameOptions = touch ? `  input: { touch: true },\n${preBoot ?? ''}` : preBoot;
   // phaserVersion comes from the project file, so it is not trustworthy input
   // for a URL. Anything that is not a plain version falls back to the version
   // this editor targets.
