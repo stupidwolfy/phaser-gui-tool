@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type Phaser from 'phaser';
 import phaserRuntimeUrl from '../node_modules/phaser/dist/phaser.min.js?url';
 import phaserLicense from '../node_modules/phaser/LICENSE.md?raw';
-import type { Template } from './core/padRun';
+import { templateProject, type RunProfile, type Template } from './core/padRun';
 import { useEditorStore } from './core/store';
 import { BrowserDraft, emptyDraft } from './io/autosave';
 import { type FileHandle, ProjectParseError, downloadFile, encodeDataUrl, openProject, saveProject } from './io/fileIO';
@@ -29,6 +29,7 @@ import { useIsMobile } from './ui/useMediaQuery';
 /** Arrow-key nudge, in scene pixels; Shift takes the coarse step. */
 const COARSE_NUDGE = 10;
 const NUDGE_IDLE_MS = 600;
+const PromptGameDialog = lazy(() => import('./promptGame/PromptGameDialog'));
 const NUDGE_STEPS: Record<string, { dx: number; dy: number }> = {
   ArrowLeft: { dx: -1, dy: 0 },
   ArrowRight: { dx: 1, dy: 0 },
@@ -169,6 +170,7 @@ export default function App({ active, onThree, onMixed, managed = false }: {
 
   const chooser = useRef<HTMLDialogElement>(null);
   const [creating, setCreating] = useState<'project' | 'scene' | null>(null);
+  const [promptGame, setPromptGame] = useState(false);
   const [template, setTemplate] = useState<Template | 'threePadRun'>('blank');
   useEffect(() => {
     if (creating) chooser.current?.showModal();
@@ -203,6 +205,17 @@ export default function App({ active, onThree, onMixed, managed = false }: {
     setFileStatus('No file attached');
     fitView(gameRef.current);
   };
+
+  function applyPromptGame(profile: RunProfile) {
+    if (busy() || (useEditorStore.getState().dirty &&
+        !window.confirm('Discard unsaved changes and start a new project?'))) return false;
+    const project = templateProject('topDown', profile);
+    if (!discardDraft()) return false;
+    destination.current = null;
+    useEditorStore.getState().loadProject(project, null, true);
+    fitView(gameRef.current);
+    return true;
+  }
 
   // Keyboard shortcuts, skipped while a field has focus so Ctrl+Z still means
   // "undo my typing" inside an input.
@@ -536,8 +549,16 @@ export default function App({ active, onThree, onMixed, managed = false }: {
               Open or resume mixed scenes
             </button>
           )}
+          {creating === 'project' && !managed && (
+            <button className="btn" onClick={() => { chooser.current?.close(); setPromptGame(true); }}>
+              Generate 2D game from prompt
+            </button>
+          )}
         </dialog>
       )}
+      {promptGame && <Suspense fallback={<p role="status">Opening local game generator…</p>}>
+        <PromptGameDialog onApply={applyPromptGame} onClose={() => setPromptGame(false)} />
+      </Suspense>}
       <PlayOverlay />
       <HelpDialog />
       <ExportBundleDialog notify={notify} />

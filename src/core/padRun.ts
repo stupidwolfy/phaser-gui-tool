@@ -2,27 +2,44 @@ import { createNode, createScene, defaultPhysicsBody, projectWithScene } from '.
 import { defaultControls, newId, type GameObjectNode, type Project, type SceneRule } from './schema';
 
 export type Template = 'blank' | 'topDown' | 'platformer';
+export interface RunProfile {
+  title: string;
+  collectible: string;
+  hazard: string;
+  palette: 'forest' | 'space' | 'desert' | 'ocean';
+  pickups: number;
+  points: number;
+  health: number;
+  speed: 'slow' | 'normal' | 'fast';
+}
+
+const palettes = {
+  forest: ['#1f3830', '#102a20', '#87f59c', '#ff906b', '#ffdd77'],
+  space: ['#292748', '#17142d', '#70e8ff', '#ff87aa', '#ffe091'],
+  desert: ['#54372b', '#35251e', '#85f0bf', '#ff947d', '#ffe284'],
+  ocean: ['#153e54', '#102a3a', '#7af5dd', '#ffa98f', '#ffe994'],
+} as const;
 
 /** A regular editable scene and its project variables. Every invocation owns
  * its IDs, including the references in labels, collision pairs and actions. */
-export function templateScene(template: Template) {
+export function templateScene(template: Template, profile?: RunProfile) {
   if (template === 'blank') return { scene: createScene('MainScene'), variables: [] };
   const side = template === 'platformer';
   const scene = createScene(side ? 'StepUp' : 'PadRun');
   if (side) scene.physics = { engine: 'arcade', gravityX: 0, gravityY: 920 };
-  scene.backgroundColor = '#21384a';
+  const [background, ink, mint, coral, gold] = profile ? palettes[profile.palette]
+    : ['#21384a', '#102234', '#5ee9b6', '#ff8179', '#ffda62'];
+  scene.backgroundColor = background;
   const score = { id: newId(), name: 'Score', value: 0 };
-  const health = { id: newId(), name: 'Health', value: 3 };
+  const health = { id: newId(), name: 'Health', value: profile?.health ?? 3 };
   const boosts = { id: newId(), name: 'Boosts', value: 0 };
   const rules: SceneRule[] = [];
   scene.rules = rules;
   scene.colliders = [];
 
-  const ink = '#102234';
-  const mint = '#5ee9b6';
-  const coral = '#ff8179';
-  const gold = '#ffda62';
   const white = '#f0f7ff';
+  const pickupCount = profile?.pickups ?? 3;
+  const points = profile?.points ?? 10;
 
   function shape(name: string, x: number, y: number, width: number, height: number,
     fill: string, type: 'rectangle' | 'ellipse' = 'rectangle') {
@@ -46,7 +63,8 @@ export function templateScene(template: Template) {
   const player = createNode('ellipse', side ? 100 : 638, 310, 'Player');
   Object.assign(player.props, { width: 48, height: 48, fill: gold });
   player.physics = { ...defaultPhysicsBody(), shape: side ? 'box' : 'circle', allowGravity: side };
-  player.controls = { ...defaultControls(), mode: side ? 'platformer' : 'topDown', speed: 220, jump: 430, touch: true };
+  const speed = profile ? { slow: 150, normal: 220, fast: 300 }[profile.speed] : 220;
+  player.controls = { ...defaultControls(), mode: side ? 'platformer' : 'topDown', speed, jump: 430, touch: true };
 
   function contact(node: GameObjectNode, kind: 'collide' | 'overlap') {
     node.physics = defaultPhysicsBody('static');
@@ -66,17 +84,17 @@ export function templateScene(template: Template) {
     caption('Hazard key', '−5 pts   −1 HP', 650, 479, 27, coral);
   } else {
     contact(shape('Control deck', 158, 270, 316, 540, ink), 'collide');
-    caption('Title', 'PAD RUN', 158, 42, 46, gold);
-    caption('Boost key', '+10 pts   +1 HP', 158, 145, 27, mint);
+    caption('Title', profile ? profile.title : 'PAD RUN', 158, 42, profile ? Math.min(38, 440 / profile.title.length) : 46, gold);
+    caption('Boost key', `+${points} pts   +1 HP`, 158, 145, 27, mint);
     caption('Hazard key', '−5 pts   −1 HP', 158, 184, 27, coral);
     caption('Movement', 'Arrow keys or pad', 158, 234, 24);
   }
   contact(shape('Status strip', 638, 42, 644, 84, '#162c40'), 'collide');
-  const goal = caption('Goal', 'Get all 3 boosts', 158, 98, 28);
+  const goal = caption('Goal', profile ? `Find ${pickupCount} · ${profile.collectible}` : 'Get all 3 boosts', 158, 98, profile ? 22 : 28);
   caption('Score readout', 'Score  ', 408, 42, 29, white, score.id);
   caption('Health readout', 'HP  ', 568, 42, 27, white, health.id);
   const bar = shape('Health bar', 695, 42, 146, 18, mint);
-  if (bar.type === 'rectangle') bar.props.progress = { variableId: health.id, min: 0, max: 6 };
+  if (bar.type === 'rectangle') bar.props.progress = { variableId: health.id, min: 0, max: profile ? health.value + pickupCount : 6 };
   const restart = shape('Restart plate', 864, 42, 146, 54, '#365674');
   caption('Restart', 'Restart', 864, 42, 27);
 
@@ -88,7 +106,7 @@ export function templateScene(template: Template) {
       id: newId(), name, when: { kind: 'collide', ...contact(tile, 'overlap') },
       conditions: [],
       do: [
-        { kind: 'addVar', variableId: score.id, by: positive ? 10 : -5 },
+        { kind: 'addVar', variableId: score.id, by: positive ? points : -5 },
         { kind: 'addVar', variableId: health.id, by: positive ? 1 : -1 },
         { kind: 'destroy', nodeId: tile.id },
         { kind: 'destroy', nodeId: sign.id },
@@ -112,18 +130,18 @@ export function templateScene(template: Template) {
       contact(shape(name, x, y, width, height, '#809bb5'), 'collide');
     }
 
-    pad('East boost', 788, 310, true);
-    pad('West hazard', 488, 310, false);
-    pad('Northwest boost', 412, 164, true);
-    pad('Northeast hazard', 842, 164, false);
-    pad('Southeast boost', 852, 454, true);
+    pad(profile ? `${profile.collectible} 1` : 'East boost', 788, 310, true);
+    pad(profile ? `${profile.hazard} 1` : 'West hazard', 488, 310, false);
+    if (pickupCount >= 2) pad(profile ? `${profile.collectible} 2` : 'Northwest boost', 412, 164, true);
+    pad(profile ? `${profile.hazard} 2` : 'Northeast hazard', 842, 164, false);
+    if (pickupCount >= 3) pad(profile ? `${profile.collectible} 3` : 'Southeast boost', 852, 454, true);
   }
   const variables = [score, health, boosts];
   scene.children.push(player);
   rules.push({
     id: newId(), name: 'All boosts collected', when: { kind: 'varChange', variableId: boosts.id },
-    conditions: [{ variableId: boosts.id, op: 'eq', value: 3 }],
-    do: [{ kind: 'setText', nodeId: goal.id, text: 'All boosts found!' }],
+    conditions: [{ variableId: boosts.id, op: 'eq', value: pickupCount }],
+    do: [{ kind: 'setText', nodeId: goal.id, text: profile ? 'All items found!' : 'All boosts found!' }],
   }, {
     id: newId(), name: 'Restart run', when: { kind: 'tap', nodeId: restart.id },
     conditions: [],
@@ -135,9 +153,9 @@ export function templateScene(template: Template) {
   return { scene, variables };
 }
 
-export function templateProject(template: Template): Project {
-  const { scene, variables } = templateScene(template);
-  const name = template === 'topDown' ? 'Pad Run' : template === 'platformer' ? 'Step Up' : 'Untitled Project';
+export function templateProject(template: Template, profile?: RunProfile): Project {
+  const { scene, variables } = templateScene(template, profile);
+  const name = profile?.title ?? (template === 'topDown' ? 'Pad Run' : template === 'platformer' ? 'Step Up' : 'Untitled Project');
   const project = projectWithScene(name, scene);
   if (template === 'blank') return project;
   return { ...project, variables, settings: { renderer: 'canvas' } };

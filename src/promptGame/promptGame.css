@@ -1,0 +1,17 @@
+.prompt-game textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+}
+
+.prompt-game__actions { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.prompt-game__actions .btn { width: auto; min-height: 40px; }
+.prompt-game section { padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; }
+.prompt-game section p, .prompt-game h3 { margin: 4px 0; }
+.prompt-game progress { width: 100%; }
+.prompt-game [role="alert"] { color: #ffb3a8; }

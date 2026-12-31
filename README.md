@@ -22,6 +22,11 @@ Adding a scene keeps your project settings and gives each example its own variab
 Restart only resets that example's values. Undo removes the scene and its variables
 together. If you selected a specific Start scene, Play still starts there.
 
+**New → Generate 2D game from prompt** can build an editable top-down game in a
+desktop browser with WebGPU and shader-f16. The first run asks before downloading
+about 291 MB. Review the blueprint, then apply it as a new project. See the
+[local prompt generator guide](docs/PROMPT_GAME.md) for scope and hardware checks.
+
 ## Experimental mixed scenes
 
 Choose **New → Open or resume mixed scenes** (on a phone, open **File** first).
