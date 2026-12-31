@@ -26,6 +26,7 @@ import {
   type AtlasFrame,
   coerceVariableValue,
   collidersOf,
+  contactIssue,
   composeTransform,
   containsInstance,
   containsNode,
@@ -870,31 +871,11 @@ export interface EditorState {
    */
   addCollider: (aId: string, bId: string) => void;
   updateCollider: (id: string, patch: Partial<Omit<SceneCollider, 'id'>>) => void;
-  /**
-   * Removes a pairing, and with it every rule that fires on that touch.
-   *
-   * `removePrefab` detaching its instances, and `removeAsset`'s invariant: the
-   * document may never hold a dangling reference after any action in the
-   * editor. A collide rule *is* the row's third argument, so when the row goes
-   * there is nowhere left for the rule to be emitted.
-   */
+  /** Leave dependent touch rules available for repair or deliberate deletion. */
   removeCollider: (id: string) => void;
 
   // -- rules -----------------------------------------------------------------
-  /**
-   * Adds a rule to the active scene, already doing something.
-   *
-   * Every picker it opens with is seeded with a real choice, which is
-   * `defaultTween`'s rule and its reason: the first thing anybody does after
-   * switching a feature on is try it, and a rule that arrives naming nothing is
-   * one `rulesOf` drops on the very next read — so there would be nothing on
-   * screen left to fill in. `CollidersSection` already records that failure.
-   *
-   * An Arcade `collide` trigger **creates the collider row it needs**, in the
-   * same undo step. That is `addCollider`'s "a row arrives already pointing at
-   * two objects", and it is the first time the write half of "strip on read,
-   * refuse on write" is a *construction* rather than a refusal.
-   */
+  /** Add a rule and, for a usable Arcade contact, its pair in the same undo step. */
   addRule: (when: RuleTrigger) => void;
   updateRule: (id: string, patch: Partial<Omit<SceneRule, 'id'>>) => void;
   removeRule: (id: string) => void;
@@ -1792,25 +1773,16 @@ function unusedRuleName(scene: SceneDoc): string {
   return candidate;
 }
 
-/**
- * The scene, with the collider row an Arcade `collide` trigger needs.
- *
- * Shared by `addRule` and `updateRule`, because a rule can arrive as a collide
- * rule *or* become one — and a trigger changed to `collide` with no row is one
- * `rulesOf` drops on the very next read, which is a rule that vanishes the
- * moment it is created. `CollidersSection` already records that failure mode:
- * "a row naming nothing is one `collidersOf` drops on the next read — so there
- * would be nothing on screen left to fill in."
- *
- * Arcade only. A Matter collide rule watches for the touch itself, because
- * `collidersOf` answers `[]` for Matter — and the reason it does is that Matter
- * already collides everything with everything, so a row there says nothing it
- * has not done. That argument does not transfer to a *rule*, which is why this
- * is the one place a Matter scene needs more emitted code rather than less.
- */
+// Only committed Arcade pairs may create physics. Preserve every other raw
+// row, including pairs whose bodies are temporarily disabled.
+function storedColliders(scene: SceneDoc): SceneCollider[] {
+  return Array.isArray(scene.colliders) ? scene.colliders : [];
+}
+
 function withColliderFor(scene: SceneDoc, when: RuleTrigger): SceneDoc {
   if (when.kind !== 'collide') return scene;
   if (scenePhysicsOf(scene).engine === 'matter') return scene;
+  if (contactIssue(scene, when.aId, when.bId)) return scene;
   const colliders = collidersOf(scene);
   const paired = colliders.some(
     (row) =>
@@ -1820,7 +1792,7 @@ function withColliderFor(scene: SceneDoc, when: RuleTrigger): SceneDoc {
   if (paired) return scene;
   return {
     ...scene,
-    colliders: [...colliders, { id: newId(), aId: when.aId, bId: when.bId, kind: 'collide' }],
+    colliders: [...storedColliders(scene), { id: newId(), aId: when.aId, bId: when.bId, kind: 'collide' }],
   };
 }
 
@@ -3093,8 +3065,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
             }
             changed = true;
             // An emptied `do` is a rule `rulesOf` would drop on the next read
-            // anyway, so keeping it would be a row in the panel that is not in
-            // the emit — `removeCollider`'s reason for taking its rules with it.
+            // anyway, so drop it along with the removed prefab action.
             if (kept.length > 0) next.push({ ...rule, do: kept });
           }
           return changed ? { ...scene, rules: next } : scene;
@@ -3854,7 +3825,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     addCollider: (aId, bId) =>
       editScene((scene) => ({
         ...scene,
-        colliders: [...collidersOf(scene), { id: newId(), aId, bId, kind: 'collide' }],
+        colliders: [...storedColliders(scene), { id: newId(), aId, bId, kind: 'collide' }],
       })),
 
     // A row is rebuilt rather than mutated, for the reason `moveGuide` is: the
@@ -3862,37 +3833,20 @@ export const useEditorStore = create<EditorState>((set, get) => {
     // the past as well as the present.
     updateCollider: (id, patch) =>
       editScene((scene) => {
-        const colliders = collidersOf(scene);
-        const index = colliders.findIndex((collider) => collider.id === id);
+        const next = [...storedColliders(scene)];
+        const index = next.findIndex(row => row?.id === id);
         if (index < 0) return scene;
-        const next = [...colliders];
-        next[index] = { ...colliders[index], ...patch, id };
+        const row = { ...next[index], ...patch, id };
+        if (contactIssue(scene, row.aId, row.bId)) return scene;
+        next[index] = row;
         return { ...scene, colliders: next };
       }),
 
     removeCollider: (id) =>
       editScene((scene) => {
-        const colliders = collidersOf(scene);
-        const row = colliders.find((collider) => collider.id === id);
-        if (row === undefined) return scene;
-        const next = colliders.filter((collider) => collider.id !== id);
-        // The rules that fired on this touch go with it, in the same step. A
-        // collide rule is emitted *as* this row's third argument, so a rule left
-        // behind would be one `rulesOf` drops on the next read — visible only as
-        // a row that silently vanished from the panel some time later.
-        //
-        // Creating the row when a rule needs one is a convenience; destroying
-        // the rules when the row goes is a correctness fix. The asymmetry is
-        // deliberate, and it is `removeFont`'s.
-        const rules = (scene.rules ?? []).filter((rule) => {
-          const when = rule.when as RuleTrigger;
-          if (when.kind !== 'collide') return true;
-          return !(
-            (when.aId === row.aId && when.bId === row.bId) ||
-            (when.aId === row.bId && when.bId === row.aId)
-          );
-        });
-        return { ...scene, colliders: next, rules };
+        const rows = storedColliders(scene);
+        if (!rows.some(row => row?.id === id)) return scene;
+        return { ...scene, colliders: rows.filter(row => row?.id !== id) };
       }),
 
     addRule: (when) =>
@@ -3920,11 +3874,13 @@ export const useEditorStore = create<EditorState>((set, get) => {
     // history is snapshots of this document.
     updateRule: (id, patch) =>
       editScene((scene) => {
-        // The row the *new* trigger needs, in the same step. A rule that
-        // becomes a collide rule needs one exactly as a rule that arrives as
-        // one does — and without this, switching the trigger produces a rule
-        // `rulesOf` drops on the next read.
-        const paired = patch.when ? withColliderFor(scene, patch.when) : scene;
+        const old = scene.rules?.find(rule => rule?.id === id);
+        if (!old) return scene;
+        const when = patch.when;
+        // Editing a cooldown must not recreate a deliberately removed pair.
+        const changed = when?.kind === 'collide' && (old.when.kind !== 'collide' ||
+          old.when.aId !== when.aId || old.when.bId !== when.bId);
+        const paired = changed ? withColliderFor(scene, when) : scene;
         return {
           ...paired,
           rules: (paired.rules ?? []).map((rule) =>

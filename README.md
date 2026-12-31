@@ -553,6 +553,17 @@ so "the player stands on the ground" is one row — and a multi-layer map contri
 collider per layer, so walls painted above the floor still stop things. It exports as a
 real `this.physics.add.collider(...)` or `overlap(...)`, written after the objects it names.
 
+**Touch rules.** In Rules, choose **two objects touch**. With exactly two
+compatible Arcade objects the editor uses their existing pair or creates a
+Solid pair. Otherwise choose both objects and apply the pair. Pending choices
+do not change the game. To use Overlap, set the pair under Collisions.
+
+Turning off a body or removing a collision keeps its rules in the scene and
+object inspectors. An **Inactive** rule is excluded from Play, Debug and
+export. Restore the body or select a working pair. Changing or deleting a rule
+keeps the old collision, which may serve other rules. Remove it separately
+under Collisions if you no longer want those objects to interact.
+
 **Top-down enemies.** Give a top-level object a dynamic Arcade body. In the inspector,
 enable **Enemy patrol** and set **Patrol end X** and **Patrol end Y** in world pixels.
 The enemy walks from its placed position to that point and back. Select it to see
@@ -689,9 +700,7 @@ with three limits:
 nothing is simulated in the editor, bodies are rectangles rather than circles, and only an
 object at the top level of a scene can have one — a body is positioned in world coordinates,
 and an object inside a group is not.
-Collisions and controls are in, with two limits: nothing happens *when* two things touch
-(that line is yours, on the collider the export hands back), and a tile is either solid or
-it is not — there are no per-tile properties beyond that. On-screen controls are in, with
+Tiles support solidity, with no additional per-tile properties. On-screen controls are in, with
 three: the layout is fixed rather than placeable, there is no analogue stick or swipe (every
 direction here is on or off, as a key is), and the buttons' look belongs to the exported
 code rather than to a setting in the editor.
