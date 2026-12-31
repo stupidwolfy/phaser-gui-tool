@@ -4344,6 +4344,32 @@ export const MAX_BURST = 500;
  * the project and derive outside the selector.
  */
 export function rulesOf(project: Project, scene: SceneDoc): SceneRule[] {
+  return readRules(project, scene, false);
+}
+
+/** Editor-only rows. Never use these to register listeners or populate Debug. */
+export type InspectorRule = SceneRule & { inactive?: string; unavailableActions?: boolean };
+
+export function inspectorRules(project: Project, scene: SceneDoc, nodeId?: string): InspectorRule[] {
+  const rows = readRules(project, scene, true);
+  return nodeId === undefined ? rows : rows.filter(row => ruleNames(row, nodeId));
+}
+
+/** Empty endpoints are deliberate placeholders until the author commits a pair. */
+export function contactIssue(scene: SceneDoc, aId: string, bId: string): string | undefined {
+  if (!aId || !bId) return 'Choose two objects with Physics Body enabled.';
+  if (aId === bId) return 'Choose two different objects.';
+  const nodes = [aId, bId].map(id => scene.children.find(node => node.id === id));
+  for (const node of nodes) {
+    if (!node) return 'An object is missing or no longer at the top level.';
+    if (!canCollide(node)) return canHavePhysics(node.type)
+      ? `Enable Physics Body on ${node.name} or choose another object.`
+      : `${node.name} cannot collide. Choose another object.`;
+  }
+  if (nodes.every(node => node?.type === 'tilemap')) return 'A tilemap needs a body as its partner.';
+}
+
+function readRules(project: Project, scene: SceneDoc, inspect: boolean): InspectorRule[] {
   if (!Array.isArray(scene.rules)) return [];
 
   // Only the scene's own children, which is how the top-level rule is inherited
@@ -4358,7 +4384,7 @@ export function rulesOf(project: Project, scene: SceneDoc): SceneRule[] {
   // costs the whole rule — see `ruleTriggerOf`.
   const variables = new Set(project.variables.map((variable) => variable.id));
 
-  const rules: SceneRule[] = [];
+  const rules: InspectorRule[] = [];
   const seen = new Set<string>();
   for (const candidate of scene.rules) {
     if (typeof candidate !== 'object' || candidate === null) continue;
@@ -4368,24 +4394,39 @@ export function rulesOf(project: Project, scene: SceneDoc): SceneRule[] {
     // a press on one row edit another, and React would key two rows the same.
     if (seen.has(row.id)) continue;
 
-    const when = ruleTriggerOf(row.when, byId, colliders, matter, variables);
+    let when = ruleTriggerOf(row.when, byId, colliders, matter, variables);
+    const repairable = inspect && !matter && row.when?.kind === 'collide';
+    let inactive: string | undefined;
+    if (!when && repairable && row.when?.kind === 'collide') {
+      const aId = typeof row.when.aId === 'string' ? row.when.aId : '';
+      const bId = typeof row.when.bId === 'string' ? row.when.bId : '';
+      const cooldownMs = effectMs(row.when.cooldownMs, 0);
+      when = { kind: 'collide', aId, bId, ...(cooldownMs ? { cooldownMs } : {}) };
+      inactive = contactIssue(scene, aId, bId) ?? 'No collision links these objects. Connect them or choose another pair.';
+    }
     if (when === null) continue;
 
     const conditions = ruleConditionsOf(row.conditions, project);
-    if (conditions === null) continue;
+    if (conditions === null && !repairable) continue;
+    if (conditions === null) inactive ??= 'A saved condition is unavailable.';
 
     const actions = ruleActionsOf(row.do, byId, sounds, scenes, project, matter);
     // A rule with nothing left to do is a real listener running an empty
     // callback, which is indistinguishable from the feature being broken —
     // `tweenOf`'s empty-`to` refusal, one level up.
-    if (actions.length === 0) continue;
+    if (!actions.length && !repairable) continue;
+    if (!actions.length) inactive ??= 'No action is available. Check the referenced objects and bodies.';
+    // Filtered action indices must never be used to edit a different raw action.
+    const unavailable = repairable && (!Array.isArray(row.do) || actions.length !== row.do.length || conditions === null);
 
     seen.add(row.id);
     rules.push({
       id: row.id,
       name: typeof row.name === 'string' ? row.name : 'Rule',
       when,
-      conditions,
+      conditions: conditions ?? [],
+      ...(inactive && { inactive }),
+      ...(unavailable && { unavailableActions: true }),
       do: actions,
     });
   }

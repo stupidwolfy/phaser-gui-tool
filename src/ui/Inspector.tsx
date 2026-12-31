@@ -76,8 +76,9 @@ import {
   MAX_PAD,
   RAW_DECIMALS,
   physicsOf,
-  rulesNaming,
-  rulesOf,
+  inspectorRules,
+  type InspectorRule,
+  contactIssue,
   scenePhysicsOf,
   siblingsOf,
   soundsOf,
@@ -900,9 +901,9 @@ function RulesSection() {
   const project = useEditorStore((s) => s.project);
   const scene = useActiveScene();
   const addRule = useEditorStore((s) => s.addRule);
-  // Derived outside the selector: `rulesOf` builds a fresh array every call, so
+  // Derived outside the selector: `inspectorRules` builds a fresh array every call, so
   // selecting it directly is React error #185 — the `tileMapOf` trap.
-  const rules = rulesOf(project, scene);
+  const rules = inspectorRules(project, scene);
   const tappable = scene.children.filter((node) => canBeTapped(node.type));
 
   return (
@@ -940,18 +941,12 @@ function RulesSection() {
   );
 }
 
-/**
- * The rules that name the selected object, on its own panel.
- *
- * `collidersNaming`'s shape one feature over, and built on `rulesNaming` rather
- * than on a second read of `scene.rules`, so a rule the scene panel has dropped
- * cannot come back to life here.
- */
+/** Include the same inactive contacts here and on the scene panel. */
 function NodeRulesSection({ node }: { node: GameObjectNode }) {
   const project = useEditorStore((s) => s.project);
   const scene = useActiveScene();
   const addRule = useEditorStore((s) => s.addRule);
-  const rules = rulesNaming(project, scene, node.id);
+  const rules = inspectorRules(project, scene, node.id);
   const topLevel = scene.children.some((child) => child.id === node.id);
   const tappable = canBeTapped(node.type);
 
@@ -1014,7 +1009,7 @@ function NodeRulesSection({ node }: { node: GameObjectNode }) {
  * and truncates every object name in a picker to nothing, which is the reason
  * `CollidersSection` splits four controls into two rows of two.
  */
-function RuleCard({ rule, index }: { rule: SceneRule; index: number }) {
+function RuleCard({ rule, index }: { rule: InspectorRule; index: number }) {
   const [open, setOpen] = useState(false);
   const project = useEditorStore((s) => s.project);
   const scene = useActiveScene();
@@ -1038,9 +1033,10 @@ function RuleCard({ rule, index }: { rule: SceneRule; index: number }) {
         onClick={() => setOpen(!open)}
         title={`Edit ${rule.name}`}
       >
-        {open ? '▾' : '▸'} {ruleSummary(rule, scene, project)}
+        {open ? '▾' : '▸'} {rule.inactive ? `Inactive · ${rule.name} · ` : ''}{ruleSummary(rule, scene, project)}
       </button>
 
+      {rule.inactive && <p className="hint">{rule.inactive} Excluded from Play and export.</p>}
       {open ? (
         <>
           <TextField
@@ -1067,7 +1063,7 @@ function RuleCard({ rule, index }: { rule: SceneRule; index: number }) {
             }))}
             onChange={(kind) =>
               updateRule(rule.id, {
-                when: defaultTrigger(kind as RuleTrigger['kind'], scene, project),
+                when: defaultTrigger(kind as RuleTrigger['kind'], scene, project, rule.when),
               })
             }
           />
@@ -1084,10 +1080,13 @@ function RuleCard({ rule, index }: { rule: SceneRule; index: number }) {
             <p className="hint">
               {matter
                 ? 'This scene runs Matter, so the two do not need to be paired first — the rule watches for the touch itself.'
-                : 'Arcade only separates two objects that have been paired, so this rule adds that pairing under Collisions.'}
+                : 'Pairs are shared. Changing or deleting a rule keeps its old pair under Collisions.'}
             </p>
           ) : null}
 
+          {rule.unavailableActions ? <p className="hint">
+            Some saved actions or checks are unavailable. Restore their objects or bodies to edit them safely.
+          </p> : <>
           <div className="panel__subsection">Only if</div>
           {rule.conditions.length === 0 ? (
             <p className="hint">
@@ -1262,6 +1261,7 @@ function RuleCard({ rule, index }: { rule: SceneRule; index: number }) {
           >
             + Action
           </button>
+          </>}
 
           <button
             className="btn btn--danger"
@@ -1281,10 +1281,20 @@ function defaultTrigger(
   kind: RuleTrigger['kind'],
   scene: SceneDoc,
   project: Project,
+  previous: RuleTrigger,
 ): RuleTrigger {
   const tappable = scene.children.filter((node) => canBeTapped(node.type));
   switch (kind) {
     case 'collide': {
+      if (scenePhysicsOf(scene).engine === 'arcade') {
+        const bodies = collidableNodes(scene);
+        // Only auto-connect an unambiguous pair. With more candidates, keep
+        // the tapped object as a starting point and wait for an explicit pair.
+        if (bodies.length === 2 && !contactIssue(scene, bodies[0].id, bodies[1].id))
+          return { kind: 'collide', aId: bodies[0].id, bId: bodies[1].id };
+        const first = previous.kind === 'tap' ? previous.nodeId : bodies[0]?.id;
+        return { kind: 'collide', aId: first ?? '', bId: '' };
+      }
       const pair = scene.children.filter((node) => canHavePhysics(node.type));
       return pair.length > 1
         ? { kind: 'collide', aId: pair[0].id, bId: pair[1].id }
@@ -1499,6 +1509,43 @@ function defaultAction(
   }
 }
 
+// Draft both endpoints before committing: the intermediate cross-pair must
+// never create a Solid row, even when both intermediate bodies are valid.
+function ArcadePair({ scene, index, when, onChange }: {
+  scene: SceneDoc;
+  index: number;
+  when: Extract<RuleTrigger, { kind: 'collide' }>;
+  onChange: (when: RuleTrigger) => void;
+}) {
+  const addCollider = useEditorStore(s => s.addCollider);
+  const [aId, setA] = useState(when.aId);
+  const [bId, setB] = useState(when.bId);
+  const changed = aId !== when.aId || bId !== when.bId;
+  const issue = contactIssue(scene, aId, bId);
+  const pair = collidersOf(scene).find(row =>
+    (row.aId === aId && row.bId === bId) || (row.aId === bId && row.bId === aId));
+  const options = collidableNodes(scene).map(node => ({ value: node.id, label: node.name }));
+  function choices(id: string) {
+    if (options.some(option => option.value === id)) return options;
+    const node = scene.children.find(child => child.id === id);
+    const label = !id ? 'Choose object…' : node ? node.name + ' (unavailable)' : 'Missing object';
+    return [{ value: id, label }, ...options];
+  }
+  return <>
+    {options.length < 2 && <p className="hint">
+      Enable Physics body on two top-level objects, or pair a body with a tilemap.
+    </p>}
+    <SelectField label={`Rule ${index} hits`} value={aId} options={choices(aId)} onChange={setA} />
+    <SelectField label={`Rule ${index} and`} value={bId} options={choices(bId)} onChange={setB} />
+    {changed && <p className="hint">{issue ?? 'Apply to save these choices. The current rule is unchanged until then.'}</p>}
+    {!issue && (changed || !pair) && <button className="btn btn--block"
+      onClick={() => changed ? onChange({ ...when, aId, bId }) : addCollider(aId, bId)}>
+      {pair ? `Use existing ${pair.kind === 'overlap' ? 'Overlap' : 'Solid'} pair` : 'Apply and add Solid pair'}
+    </button>}
+    {changed && <button className="btn" onClick={() => { setA(when.aId); setB(when.bId); }}>Cancel pair edit</button>}
+  </>;
+}
+
 /** The parameters one trigger kind needs, or nothing for the two that need none. */
 function TriggerFields({
   rule,
@@ -1519,6 +1566,8 @@ function TriggerFields({
     const options = nodeOptions(scene, (node) => canHavePhysics(node.type) || node.type === 'tilemap');
     return (
       <>
+        {scenePhysicsOf(scene).engine === 'arcade' ?
+          <ArcadePair key={JSON.stringify([when.aId, when.bId])} scene={scene} index={index} when={when} onChange={onChange} /> :
         <div className="field-row">
           <SelectField
             label={`Rule ${index} hits`}
@@ -1532,7 +1581,7 @@ function TriggerFields({
             options={options}
             onChange={(bId) => onChange({ ...when, bId })}
           />
-        </div>
+        </div>}
         <NumberField
           label={`Rule ${index} cooldown (ms)`}
           value={when.cooldownMs ?? 0}
@@ -2568,8 +2617,8 @@ function CollidersSection() {
         + Collision
       </button>
       <p className="hint">
-        Solid stops them; Overlap only reports the touch. What happens then is
-        yours to write, on the collider the export hands back.
+        Solid stops the objects. Overlap only reports contact. Removing a pair keeps
+        its touch rules inactive until a matching pair exists again.
       </p>
     </Section>
   );
