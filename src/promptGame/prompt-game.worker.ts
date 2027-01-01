@@ -38,9 +38,9 @@ self.addEventListener('message', async ({ data: prompt }: MessageEvent<string>) 
     send({ kind: 'generating' });
     const result = await engine.chat.completions.create({
       messages: [
-        { role: 'system', content: 'Turn the game request into JSON. Copy requested numbers exactly within the supported ranges. Use one short name for each item, with no commas. Use palette forest, space, desert, or ocean; speed slow, normal, or fast; pickups 1-3; points 1-20; health 1-8. Fill in missing details. Output only JSON in English.' },
-        { role: 'user', content: 'Make a desert game called Dune Dash. Collect one gem, avoid rocks, get 4 points per gem, start with 2 HP and move at normal speed.' },
-        { role: 'assistant', content: '{"title":"Dune Dash","collectible":"Gem","hazard":"Rock","palette":"desert","pickups":1,"points":4,"health":2,"speed":"normal"}' },
+        { role: 'system', content: 'Turn the game request into JSON. Copy requested numbers exactly within the supported ranges. Use one short name for each item, with no commas. Choose layout arena (open center), lanes (winding corridors), or pillars (four columns). Follow the requested layout. Use palette forest, space, desert, or ocean; speed slow, normal, or fast; pickups 1-3; points 1-20; health 1-8. Fill in missing details. Output only JSON in English.' },
+        { role: 'user', content: 'Make an arena desert game called Dune Dash. Collect one gem, avoid rocks, get 4 points per gem, start with 2 HP and move at normal speed.' },
+        { role: 'assistant', content: '{"layout":"arena","title":"Dune Dash","collectible":"Gem","hazard":"Rock","palette":"desert","pickups":1,"points":4,"health":2,"speed":"normal"}' },
         { role: 'user', content: prompt },
       ],
       temperature: 0, max_tokens: 240, response_format: { type: 'json_object', schema: blueprintSchema },

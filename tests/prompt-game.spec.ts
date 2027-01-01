@@ -1,7 +1,8 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { parseBlueprint } from '../src/promptGame/blueprint';
+import { templateScene } from '../src/core/padRun';
+import { blueprintSchema, parseBlueprint } from '../src/promptGame/blueprint';
 import { EditorPage } from './helpers/editor';
 
 const profile = {
@@ -22,10 +23,53 @@ test('prompt blueprints accept only bounded game data', () => {
     { ...profile, palette: 'javascript:alert(1)' },
     { ...profile, code: 'alert(1)' },
     { ...profile, ['__proto__']: {} },
+    ...['maze', null, ['arena'], { x: 638, y: 310 }, '__proto__'].map(layout => ({ ...profile, layout })),
+    { ...profile, layout: 'arena', walls: [] },
     [profile], null,
   ]) expect(() => parseBlueprint(JSON.stringify(value))).toThrow();
   expect(() => parseBlueprint('{')).toThrow(/complete JSON/);
   expect(() => parseBlueprint(' '.repeat(2049))).toThrow(/limit/);
+});
+
+test('every allowed layout has separate bodies and safe paths to every pickup', () => {
+  const schema = JSON.parse(blueprintSchema);
+  expect(schema.required).toContain('layout');
+  expect(schema.properties.layout.enum).toEqual(['arena', 'lanes', 'pillars']);
+  for (const layout of schema.properties.layout.enum) {
+    for (const pickups of [1, 2, 3]) {
+      const data = parseBlueprint(JSON.stringify({ ...profile, layout, pickups }));
+      const { scene } = templateScene('topDown', data);
+      const bodies = scene.children.flatMap(node => {
+        if (!node.physics || (node.type !== 'rectangle' && node.type !== 'ellipse')) return [];
+        const { x, y } = node.transform;
+        const { width, height } = node.props;
+        return [{ x, y, name: node.name, w: width / 2, h: height / 2 }];
+      });
+      for (const [index, a] of bodies.entries()) {
+        expect(a.x >= a.w && a.x + a.w <= 960 && a.y >= a.h && a.y + a.h <= 540).toBe(true);
+        for (const b of bodies.slice(index + 1))
+          expect(Math.abs(a.x - b.x) >= a.w + b.w || Math.abs(a.y - b.y) >= a.h + b.h,
+            layout + ' ' + a.name + ' vs ' + b.name).toBe(true);
+      }
+      const player = bodies.find(body => body.name === 'Player')!;
+      const targets = bodies.filter(body => body.name.startsWith('Star '));
+      expect(targets).toHaveLength(pickups);
+      // Flood fill with a conservative box around the circle. Treat hazards as solid.
+      const obstacles = bodies.filter(body => body !== player && !targets.includes(body));
+      const queue = [[player.x, player.y]];
+      const seen = new Set<number>();
+      for (const [x, y] of queue) {
+        const key = y * 960 + x;
+        if (seen.has(key) || x < player.w || x > 960 - player.w || y < player.h || y > 540 - player.h) continue;
+        if (obstacles.some(b => Math.abs(x - b.x) <= player.w + b.w && Math.abs(y - b.y) <= player.h + b.h)) continue;
+        seen.add(key);
+        queue.push([x + 8, y], [x - 8, y], [x, y + 8], [x, y - 8]);
+      }
+      for (const target of targets)
+        expect(queue.some(([x, y]) => seen.has(y * 960 + x) &&
+          Math.abs(x - target.x) <= 4 && Math.abs(y - target.y) <= 4), layout + ' ' + target.name).toBe(true);
+    }
+  }
 });
 
 async function openGenerator(editor: EditorPage, page: Page, mobile: boolean) {
@@ -35,7 +79,11 @@ async function openGenerator(editor: EditorPage, page: Page, mobile: boolean) {
   return page.getByRole('dialog', { name: 'Generate a 2D game from a prompt' });
 }
 
-test('prompt review, cancellation and errors keep the editor intact and the applied game plays offline', async ({ page, context, isMobile }, info) => {
+for (const [layout, label, wallName, starX] of [
+  [undefined, 'Arena', 'West wall', 788],
+  ['lanes', 'Lanes', 'Upper divider', 756],
+  ['pillars', 'Pillars', 'Northwest pillar', 864],
+] as const) test(label + ' prompt review, cancellation and errors keep the editor intact and the applied game plays offline', async ({ page, context, isMobile }, info) => {
   test.slow();
   await context.addInitScript(() => {
     Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
@@ -57,7 +105,8 @@ test('prompt review, cancellation and errors keep the editor intact and the appl
       self.onmessage = ({data}) => {
         if (data === 'Wait') self.postMessage({kind:'progress',progress:0.25,text:'Fixture loading'});
         else if (data === 'Fail') self.postMessage({kind:'error',message:'Fixture model could not load.'});
-        else self.postMessage({kind:'result',output:data === 'Invalid' ? '{"script":"alert(1)"}' : JSON.stringify(${JSON.stringify(profile)})});
+        else if (data === 'Bad layout') self.postMessage({kind:'result',output:JSON.stringify(${JSON.stringify({ ...profile, layout: 'unsafe' })})});
+        else self.postMessage({kind:'result',output:data === 'Invalid' ? '{"script":"alert(1)"}' : JSON.stringify(${JSON.stringify({ ...profile, layout })})});
       };
     ` });
   });
@@ -86,9 +135,16 @@ test('prompt review, cancellation and errors keep the editor intact and the appl
   await generate.click();
   await expect(dialog.getByRole('alert')).toContainText('unsupported blueprint');
   expect(await draft()).toBe(before);
+  await prompt.fill('Bad layout');
+  await generate.click();
+  await expect(dialog.getByRole('alert')).toContainText('Unsupported layout');
+  await expect(dialog.getByText('Apply to new project')).toHaveCount(0);
+  expect(await draft()).toBe(before);
   await dialog.getByRole('button', { name: 'Try space example' }).click();
+  if (layout) await prompt.fill('Make Nebula Run with layout ' + layout);
   await generate.click();
   const preview = dialog.getByRole('region', { name: 'Blueprint preview' });
+  await expect(preview).toContainText(label + ' —');
   await expect(preview).toContainText('Nebula Run');
   await expect(preview).toContainText('7 points each');
   const apply = dialog.getByRole('button', { name: 'Apply to new project' });
@@ -106,6 +162,10 @@ test('prompt review, cancellation and errors keep the editor intact and the appl
   await editor.selectInTree('Star 1');
   await editor.setField('Name', 'Edited star');
   await editor.closePanels();
+  await editor.undo();
+  await editor.selectInTree('Star 1');
+  await editor.closePanels();
+  await page.getByRole('button', { name: 'Redo', exact: true }).click();
   const saved = await editor.saveToFile();
   expect(saved.contents).toContain('Edited star');
   const archivePath = info.outputPath(saved.name);
@@ -115,6 +175,10 @@ test('prompt review, cancellation and errors keep the editor intact and the appl
   const reopened = JSON.parse((await editor.saveToFile()).contents);
   expect(reopened.name).toBe('Nebula Run');
   expect(reopened.scenes[0].children.some((node: { name: string }) => node.name === 'Edited star')).toBe(true);
+
+  const star = reopened.scenes[0].children.find((node: { name: string }) => node.name === 'Edited star');
+  expect(star.transform.x).toBe(starX);
+  expect(reopened.scenes[0].children).toContainEqual(expect.objectContaining({ name: wallName, type: 'rectangle' }));
 
   async function play(canvas: Locator) {
     const state = () => canvas.evaluate(el => {
@@ -145,8 +209,8 @@ test('prompt review, cancellation and errors keep the editor intact and the appl
         else await host.keyboard.up(key);
       }
     }
-    await move('ArrowRight', 243, 888, 7, 4);
-    await move('ArrowLeft', 81, 388, 2, 3);
+    await move('ArrowRight', 243, layout ? 936 : 888, 7, 4);
+    await move('ArrowLeft', 81, layout ? 340 : 388, 2, 3);
     const restartAt = { x: 916, y: 43 };
     // Use the visible plate outside the caption and confirm the iframe's
     // browser hit target before dispatching a real mouse or touch press.

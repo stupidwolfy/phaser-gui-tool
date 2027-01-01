@@ -1,15 +1,17 @@
-import type { RunProfile } from '../core/padRun';
+import { layoutDescriptions, type RunProfile } from '../core/padRun';
 
 export const promptLimit = 600;
 export const examplePrompts = [
-  'Make Nebula Run, a fast space game with 3 stars, comets to avoid, 15 points per star and 5 starting HP.',
-  'Make Forest Trail, a slow forest game with 2 acorns, thorns to avoid, 6 points per acorn and 2 starting HP.',
+  'Make Nebula Run, a fast space game with a pillars layout, 3 stars, comets to avoid, 15 points per star and 5 starting HP.',
+  'Make Forest Trail, a slow forest game with a lanes layout, 2 acorns, thorns to avoid, 6 points per acorn and 2 starting HP.',
 ];
 
 const textPattern = /^[A-Za-z0-9][A-Za-z0-9 '&-]*$/;
 const palettes = ['forest', 'space', 'desert', 'ocean'] as const;
 const speeds = ['slow', 'normal', 'fast'] as const;
+const layouts = Object.keys(layoutDescriptions) as (keyof typeof layoutDescriptions)[];
 const properties = {
+  layout: { type: 'string', enum: layouts },
   title: { type: 'string', minLength: 1, maxLength: 24 },
   collectible: { type: 'string', minLength: 1, maxLength: 16 },
   hazard: { type: 'string', minLength: 1, maxLength: 16 },
@@ -30,9 +32,9 @@ export function parseBlueprint(raw: string): RunProfile {
   try { value = JSON.parse(raw); }
   catch { throw new Error('The model did not return a complete JSON blueprint. Try a shorter, more specific prompt.'); }
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).length !== Object.keys(properties).length)
+      Object.keys(value).some(key => !Object.hasOwn(properties, key)))
     throw new Error('The model returned an unsupported blueprint. Try a prompt about a small collect-and-avoid game.');
-  const { title, collectible, hazard, palette, pickups, points, health, speed } = value as Record<string, unknown>;
+  const { layout, title, collectible, hazard, palette, pickups, points, health, speed } = value as Record<string, unknown>;
   const name = (candidate: unknown, max: number): candidate is string =>
     typeof candidate === 'string' && candidate.length <= max && textPattern.test(candidate);
   const integer = (candidate: unknown, min: number, max: number): candidate is number =>
@@ -43,5 +45,7 @@ export function parseBlueprint(raw: string): RunProfile {
       !option(palette, palettes) || !integer(pickups, 1, 3) || !integer(points, 1, 20) ||
       !integer(health, 1, 8) || !option(speed, speeds))
     throw new Error('The model returned unsupported names or values. Try a simpler English prompt.');
-  return { title, collectible, hazard, palette, pickups, points, health, speed };
+  if (layout !== undefined && !option(layout, layouts))
+    throw new Error('Unsupported layout. Try arena, lanes or pillars.');
+  return { ...(layout === undefined ? {} : { layout }), title, collectible, hazard, palette, pickups, points, health, speed };
 }

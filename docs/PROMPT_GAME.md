@@ -12,7 +12,12 @@ colliders, variables and visual rules. Edit those in the usual panels, or use
 Play, Save/Open and offline HTML. Project files and game exports carry the scene
 data and the usual game runtime. Model weights and inference stay in the editor.
 
-This slice uses a shared top-down arena with three possible pickup positions
+Ask for **arena** for an open center, **lanes** for a winding route around
+two dividers, or **pillars** for four columns with narrow passages. Review
+the choice before applying. Each layout uses fixed, editable wall and pad
+positions. Earlier blueprints without a layout use arena.
+
+Each layout has three possible pickup positions
 and two hazards. The model selects the title, item and hazard names, palette,
 pickup count from 1–3, points per pickup from 1–20, starting HP from 1–8 and one
 of three movement speeds. Pickups add one HP and hazards subtract five points
@@ -35,7 +40,7 @@ leaves the project intact.
   before HTTP overhead. Use a secure browser context with WebGPU hardware
   acceleration and shader-f16. The worker checks the adapter before fetching.
 
-## Windows hardware verification
+## Windows hardware verification before layout selection
 
 In isolated headless Edge 159 with WebGPU enabled and ANGLE D3D11, the browser
 reported a non-fallback NVIDIA Blackwell adapter. Windows identified the
