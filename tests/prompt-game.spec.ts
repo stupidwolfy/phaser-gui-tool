@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { templateScene } from '../src/core/padRun';
-import { blueprintSchema, parseBlueprint, suggestRunGenre } from '../src/promptGame/blueprint';
+import { asksForRules, baseBlueprintSchema, blueprintIssue, blueprintSchema, parseBlueprint, suggestRunGenre } from '../src/promptGame/blueprint';
 import { EditorPage } from './helpers/editor';
 
 const profile = {
@@ -22,6 +22,9 @@ test('prompt blueprints accept only bounded game data', () => {
     { ...profile, health: 0 },
     { ...profile, palette: 'javascript:alert(1)' },
     { ...profile, code: 'alert(1)' },
+    { ...profile, hazardDamage: 9 },
+    { ...profile, winScore: -1 },
+    { ...profile, loseAtZero: 'false' },
     { ...profile, genre: 'racing' },
     { ...profile, genre: null },
     { ...profile, genre: 'platformer', jump: 900 },
@@ -32,6 +35,26 @@ test('prompt blueprints accept only bounded game data', () => {
   ]) expect(() => parseBlueprint(JSON.stringify(value))).toThrow();
   expect(() => parseBlueprint('{')).toThrow(/complete JSON/);
   expect(() => parseBlueprint(' '.repeat(2049))).toThrow(/limit/);
+});
+
+test('blueprint review catches unreachable win and loss settings while keeping legacy defaults', () => {
+  expect(asksForRules('Make a lanes game with coral to avoid and 4 starting HP.')).toBe(false);
+  expect(asksForRules('Hazards cost two HP.')).toBe(true);
+  expect(asksForRules('Win at 14 points.')).toBe(true);
+  expect(asksForRules('Lose at 0 HP.')).toBe(true);
+  expect(JSON.parse(baseBlueprintSchema).properties).not.toHaveProperty('winScore');
+  expect(JSON.parse(blueprintSchema).properties).toHaveProperty('winScore');
+  const data = parseBlueprint(JSON.stringify(profile));
+  const correction = parseBlueprint(JSON.stringify({ ...data, collectible: 'Pearl 1, Pearl 2' }), { allowCorrections: true });
+  expect(blueprintIssue(correction, 'topDown')).toContain('Pickup name');
+  expect(blueprintIssue(data, 'topDown')).toBe('');
+  expect(blueprintIssue({ ...data, winScore: 15 }, 'topDown')).toContain('at most 14');
+  expect(blueprintIssue({ ...data, loseAtZero: true, hazardDamage: 1 }, 'topDown')).toContain('two hazards');
+  expect(blueprintIssue({ ...data, loseAtZero: true, hazardDamage: 3 }, 'platformer')).toContain('first pickup');
+  expect(blueprintIssue({ ...data, winScore: 14, loseAtZero: true, hazardDamage: 4 }, 'platformer')).toBe('');
+  const { scene } = templateScene('topDown', data);
+  expect(scene.rules?.map(rule => rule.name)).not.toContain('Health depleted');
+  expect(scene.rules?.map(rule => rule.name)).toContain('All boosts collected');
 });
 
 test('platformer blueprints select Step Up controls and a bounded pickup goal', () => {
@@ -334,4 +357,152 @@ test('unsupported WebGPU reports an error before starting the model worker', asy
   await dialog.getByRole('button', { name: 'Download model and generate' }).click();
   await expect(dialog.getByRole('alert')).toContainText('WebGPU is unavailable');
   expect(workerLoads).toBe(0);
+});
+
+test('corrected blueprint ends the game on win or loss and restarts online and offline', async ({ page, context, isMobile }, info) => {
+  test.slow();
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
+    const hud: Record<string, number | string> = {};
+    Object.assign(window, { hud });
+    const draw = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, width?) {
+      const match = /^(Score|HP)\s+(-?\d+)$/.exec(text);
+      if (match) hud[match[1]] = Number(match[2]);
+      if (/^(Score 7 to win|You win!|Game over · 0 HP)$/.test(text)) hud.goal = text;
+      if (width === undefined) draw.call(this, text, x, y);
+      else draw.call(this, text, x, y, width);
+    };
+  });
+  await page.route(/\/assets\/prompt-game\.worker-[^/]+\.js$/, route => route.fulfill({
+    contentType: 'text/javascript', body: `self.onmessage = () => self.postMessage({
+      kind: 'result', output: JSON.stringify(${JSON.stringify({
+        ...profile, collectible: 'Pearl 1, Pearl 2', layout: 'arena', health: 1, hazardDamage: 2, winScore: 50, loseAtZero: true,
+      })})
+    });`,
+  }));
+  const editor = await EditorPage.open(page, isMobile);
+  await editor.addObject('Rectangle');
+  await editor.setField('Name', 'Keep until Apply');
+  await editor.closePanels();
+  const dialog = await openGenerator(editor, page, isMobile);
+  const prompt = dialog.getByLabel('Game prompt');
+  await prompt.fill('A timed test of the score goal');
+  await dialog.getByRole('button', { name: 'Download model and generate' }).click();
+  const preview = dialog.getByRole('region', { name: 'Blueprint preview' });
+  const apply = dialog.getByRole('button', { name: 'Apply to new project' });
+  await expect(preview.getByRole('alert')).toContainText('Pickup name');
+  await expect(apply).toBeDisabled();
+  const title = preview.getByLabel('Game title');
+  const target = preview.getByLabel(/Winning score/);
+  await preview.getByLabel('Pickup name').fill('Pearl');
+  await expect(preview.getByRole('alert')).toContainText('at most 14');
+  await title.fill('Manual title');
+  await prompt.fill('A revised prompt');
+  await expect(title).toHaveValue('Manual title');
+  await dialog.getByRole('button', { name: 'Regenerate blueprint' }).click();
+  await expect(title).toHaveValue('Nebula Run');
+  await expect(target).toHaveValue('50');
+  await title.fill('Edited Reef');
+  await preview.getByLabel('Pickup name').fill('Pearl');
+  await preview.getByLabel('Layout').selectOption('lanes');
+  await target.fill('7');
+  await expect(preview).toContainText('Win at 7 points. Lose at zero HP.');
+  await expect(preview).toContainText('Hazards cost 2 HP');
+  await expect(apply).toBeEnabled();
+  page.once('dialog', confirmation => void confirmation.dismiss());
+  await apply.click();
+  await expect(preview.getByLabel('Game title')).toHaveValue('Edited Reef');
+  page.once('dialog', confirmation => void confirmation.accept());
+  await apply.click();
+  await expect(dialog).toHaveCount(0);
+
+  await editor.selectInTree('Pearl 1');
+  await editor.setField('Name', 'Gold Pearl');
+  await editor.closePanels();
+  await editor.undo();
+  await editor.selectInTree('Pearl 1');
+  await editor.closePanels();
+  await page.getByRole('button', { name: 'Redo', exact: true }).click();
+  const saved = await editor.saveToFile();
+  expect(saved.contents).toContain('Gold Pearl');
+  const archive = info.outputPath(saved.name);
+  await writeFile(archive, saved.archive);
+  await editor.newProject('Blank');
+  await editor.openFile(archive);
+  const reopened = JSON.parse((await editor.saveToFile()).contents);
+  expect(reopened.name).toBe('Edited Reef');
+  expect(reopened.scenes[0].rules.map((rule: { name: string }) => rule.name))
+    .toEqual(expect.arrayContaining(['Winning score reached', 'Pickups exhausted', 'Health depleted', 'Restart run']));
+
+  async function play(canvas: Locator) {
+    const state = () => canvas.evaluate(el => {
+      const data = (el as HTMLCanvasElement).getContext('2d')!.getImageData(0, 310, 960, 1).data;
+      const player = data.some((value, index) => index % 4 === 0 && value === 255 && data[index + 1] === 224 && data[index + 2] === 145);
+      return { player, ...(window as Window & { hud?: object }).hud };
+    });
+    const start = { player: true, Score: 0, HP: 1, goal: 'Score 7 to win' };
+    const won = { player: false, Score: 7, HP: 2, goal: 'You win!' };
+    const lost = { player: false, Score: -5, HP: 0, goal: 'Game over · 0 HP' };
+    await expect.poll(state).toEqual(start);
+    await canvas.screenshot();
+    const host = canvas.page();
+    const touch = isMobile ? await context.newCDPSession(host) : null;
+    if (!touch) await canvas.click();
+    let touchId = 0;
+    async function hold(x: number, y: number, key: string | null, check: () => Promise<void>) {
+      let box = (await canvas.boundingBox())!;
+      if (touch) {
+        // A raw CDP event needs the current hit target in the embedded frame.
+        await canvas.click({ trial: true, position: { x: box.width * x / 960, y: box.height * y / 540 } });
+        box = (await canvas.boundingBox())!;
+      }
+      const point = { x: box.x + box.width * x / 960, y: box.y + box.height * y / 540 };
+      if (touch) await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...point, id: ++touchId }] });
+      else if (key) await host.keyboard.down(key);
+      else {
+        await host.mouse.move(point.x, point.y);
+        await host.mouse.down();
+      }
+      try { await check(); }
+      finally {
+        if (touch) await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        else if (key) await host.keyboard.up(key);
+        else await host.mouse.up();
+      }
+    }
+    const check = (expected: typeof start) => async () => { await expect.poll(state).toEqual(expected); };
+    const stillEnded = (expected: typeof start) => async () => {
+      await canvas.evaluate(() => new Promise<void>(done =>
+        requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      expect(await state()).toEqual(expected);
+    };
+    try {
+      await hold(243, 378, 'ArrowRight', check(won));
+      await hold(81, 378, 'ArrowLeft', stillEnded(won));
+      await hold(916, 43, null, check(start));
+      await hold(81, 378, 'ArrowLeft', check(lost));
+      await hold(243, 378, 'ArrowRight', stillEnded(lost));
+      await hold(916, 43, null, check(start));
+      await hold(243, 378, 'ArrowRight', check(won));
+    } finally { await touch?.detach(); }
+  }
+  await editor.play();
+  await play(page.frameLocator('.play__frame').locator('canvas'));
+  await editor.stopPlay();
+  await editor.openPanel('file');
+  const download = page.waitForEvent('download');
+  await editor.panel('file').getByRole('button', {
+    name: isMobile ? 'Offline game (.html)' : 'Export offline HTML game', exact: true,
+  }).click();
+  const file = info.outputPath('reef.html');
+  await (await download).saveAs(file);
+  expect(await readFile(file, 'utf8')).not.toMatch(/prompt-game\.worker|Qwen2\.5/);
+  const offline = await context.newPage();
+  const requests: string[] = [];
+  offline.on('request', request => { if (/^https?:/.test(request.url())) requests.push(request.url()); });
+  await context.setOffline(true);
+  await offline.goto(pathToFileURL(file).href);
+  await play(offline.locator('canvas'));
+  expect(requests).toEqual([]);
 });

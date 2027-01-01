@@ -1,5 +1,12 @@
+.prompt-game.templates {
+  box-sizing: border-box;
+  width: min(36rem, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+}
+
 .prompt-game textarea,
-.prompt-game select {
+.prompt-game select,
+.prompt-game__fields input {
   box-sizing: border-box;
   width: 100%;
   padding: 8px;
@@ -14,5 +21,12 @@
 .prompt-game__actions .btn { width: auto; min-height: 40px; }
 .prompt-game section { padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; }
 .prompt-game section p, .prompt-game h3 { margin: 4px 0; }
+.prompt-game h3 { overflow-wrap: anywhere; }
 .prompt-game progress { width: 100%; }
 .prompt-game [role="alert"] { color: #ffb3a8; }
+.prompt-game__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+.prompt-game__fields label { display: grid; align-content: end; gap: 4px; }

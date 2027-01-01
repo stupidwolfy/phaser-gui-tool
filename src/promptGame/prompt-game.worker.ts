@@ -1,5 +1,5 @@
 import { CreateMLCEngine, type AppConfig, type MLCEngine } from '@mlc-ai/web-llm';
-import { blueprintSchema } from './blueprint';
+import { asksForRules, baseBlueprintSchema, blueprintSchema } from './blueprint';
 import type { GenerationMessage, GenerationRequest } from './protocol';
 
 const modelId = 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC';
@@ -20,6 +20,7 @@ const config: AppConfig = {
 };
 
 const send = (message: GenerationMessage) => self.postMessage(message);
+const ruleInstructions = ' Set hazardDamage to HP lost per hazard (0-8, default 1). Set winScore to the requested winning score (0-60, default 0, which keeps playing). Set loseAtZero true only if the request says the game ends at zero HP; otherwise false.';
 let engine: MLCEngine | undefined;
 
 self.addEventListener('message', async ({ data: { prompt, genre } }: MessageEvent<GenerationRequest>) => {
@@ -36,19 +37,23 @@ self.addEventListener('message', async ({ data: { prompt, genre } }: MessageEven
       });
     }
     send({ kind: 'generating' });
+    const includeRules = asksForRules(prompt);
+    const instructions = includeRules ? ruleInstructions : '';
+    const exampleRules = includeRules ? ',"hazardDamage":1,"winScore":0,"loseAtZero":false' : '';
     const result = await engine.chat.completions.create({
       messages: genre === 'platformer' ? [
-        { role: 'system', content: 'Turn the side-view platformer request into JSON. Set layout to arena because the editor builds a fixed set of steps. Copy requested numbers exactly within the supported ranges. Use one short name for each item, with no counts or commas. Use palette forest, space, desert, or ocean; speed slow, normal, or fast; pickups 1-3; points 1-20; health 1-8. Fill in missing details. Output only JSON in English.' },
+        { role: 'system', content: 'Turn the side-view platformer request into JSON. Set layout to arena because the editor builds a fixed set of steps. Copy requested numbers exactly within the supported ranges. Use one short name for each item, with no counts or commas. Use palette forest, space, desert, or ocean; speed slow, normal, or fast; pickups 1-3; points 1-20; health 1-8. Fill in missing details. Output only JSON in English.' + instructions },
         { role: 'user', content: 'Make a side-view platformer called Ice Steps. Jump to collect two crystals for 9 points each. Avoid icicles. Use ocean colors, slow movement and 3 HP.' },
-        { role: 'assistant', content: '{"layout":"arena","title":"Ice Steps","collectible":"Crystal","hazard":"Icicle","palette":"ocean","pickups":2,"points":9,"health":3,"speed":"slow"}' },
+        { role: 'assistant', content: `{"layout":"arena","title":"Ice Steps","collectible":"Crystal","hazard":"Icicle","palette":"ocean","pickups":2,"points":9,"health":3,"speed":"slow"${exampleRules}}` },
         { role: 'user', content: prompt },
       ] : [
-        { role: 'system', content: 'Turn the game request into JSON. Copy requested numbers exactly within the supported ranges. Use one short name for each item, with no commas. Choose layout arena (open center), lanes (winding corridors), or pillars (four columns). Follow the requested layout. Use palette forest, space, desert, or ocean; speed slow, normal, or fast; pickups 1-3; points 1-20; health 1-8. Fill in missing details. Output only JSON in English.' },
+        { role: 'system', content: 'Turn the game request into JSON. Copy requested numbers exactly within the supported ranges. Use one short name for each item, with no commas. Choose layout arena (open center), lanes (winding corridors), or pillars (four columns). Follow the requested layout. Use palette forest, space, desert, or ocean; speed slow, normal, or fast; pickups 1-3; points 1-20; health 1-8. Fill in missing details. Output only JSON in English.' + instructions },
         { role: 'user', content: 'Make an arena desert game called Dune Dash. Collect one gem, avoid rocks, get 4 points per gem, start with 2 HP and move at normal speed.' },
-        { role: 'assistant', content: '{"layout":"arena","title":"Dune Dash","collectible":"Gem","hazard":"Rock","palette":"desert","pickups":1,"points":4,"health":2,"speed":"normal"}' },
+        { role: 'assistant', content: `{"layout":"arena","title":"Dune Dash","collectible":"Gem","hazard":"Rock","palette":"desert","pickups":1,"points":4,"health":2,"speed":"normal"${exampleRules}}` },
         { role: 'user', content: prompt },
       ],
-      temperature: 0, max_tokens: 240, response_format: { type: 'json_object', schema: blueprintSchema },
+      temperature: 0, max_tokens: 240,
+      response_format: { type: 'json_object', schema: includeRules ? blueprintSchema : baseBlueprintSchema },
     });
     const choice = result.choices[0];
     if (choice?.finish_reason !== 'stop' || !choice.message.content) {
