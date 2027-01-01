@@ -2,7 +2,13 @@ import { createNode, createScene, defaultPhysicsBody, projectWithScene } from '.
 import { defaultControls, newId, type GameObjectNode, type Project, type SceneRule } from './schema';
 
 export type Template = 'blank' | 'topDown' | 'platformer';
+export const layoutDescriptions = {
+  arena: 'Arena — four short walls surround an open center.',
+  lanes: 'Lanes — go around the right end of the upper wall and the left end of the lower wall.',
+  pillars: 'Pillars — weave between four columns to reach the outer corners.',
+};
 export interface RunProfile {
+  layout?: keyof typeof layoutDescriptions;
   title: string;
   collectible: string;
   hazard: string;
@@ -121,20 +127,40 @@ export function templateScene(template: Template, profile?: RunProfile) {
     pad('Step boost', 555, 236, true);
     pad('Summit boost', 820, 166, true);
   } else {
-    for (const [name, x, y, width, height] of [
-      ['West wall', 348, 310, 32, 150],
-      ['East wall', 928, 310, 32, 150],
-      ['North wall', 598, 168, 170, 32],
-      ['South wall', 678, 452, 170, 32],
-    ] as const) {
+    const layout = profile?.layout ?? 'arena';
+    const walls = {
+      lanes: [
+        ['Upper divider', 550, 230, 468, 24],
+        ['Lower divider', 726, 390, 468, 24],
+      ],
+      pillars: [
+        ['Northwest pillar', 510, 170, 48, 150],
+        ['Northeast pillar', 766, 170, 48, 150],
+        ['Southwest pillar', 510, 450, 48, 150],
+        ['Southeast pillar', 766, 450, 48, 150],
+      ],
+      arena: [
+        ['West wall', 348, 310, 32, 150],
+        ['East wall', 928, 310, 32, 150],
+        ['North wall', 598, 168, 170, 32],
+        ['South wall', 678, 452, 170, 32],
+      ],
+    } as const;
+    for (const [name, x, y, width, height] of walls[layout]) {
       contact(shape(name, x, y, width, height, '#809bb5'), 'collide');
     }
 
-    pad(profile ? `${profile.collectible} 1` : 'East boost', 788, 310, true);
-    pad(profile ? `${profile.hazard} 1` : 'West hazard', 488, 310, false);
-    if (pickupCount >= 2) pad(profile ? `${profile.collectible} 2` : 'Northwest boost', 412, 164, true);
-    pad(profile ? `${profile.hazard} 2` : 'Northeast hazard', 842, 164, false);
-    if (pickupCount >= 3) pad(profile ? `${profile.collectible} 3` : 'Southeast boost', 852, 454, true);
+    const positions = {
+      arena: [[788, 310], [488, 310], [412, 164], [842, 164], [852, 454]],
+      lanes: [[756, 310], [360, 310], [400, 150], [910, 150], [876, 470]],
+      pillars: [[864, 310], [360, 310], [864, 158], [638, 158], [412, 462]],
+    } as const;
+    const [first, danger, second, trap, third] = positions[layout];
+    pad(profile ? `${profile.collectible} 1` : 'East boost', first[0], first[1], true);
+    pad(profile ? `${profile.hazard} 1` : 'West hazard', danger[0], danger[1], false);
+    if (pickupCount >= 2) pad(profile ? `${profile.collectible} 2` : 'Northwest boost', second[0], second[1], true);
+    pad(profile ? `${profile.hazard} 2` : 'Northeast hazard', trap[0], trap[1], false);
+    if (pickupCount >= 3) pad(profile ? `${profile.collectible} 3` : 'Southeast boost', third[0], third[1], true);
   }
   const variables = [score, health, boosts];
   scene.children.push(player);

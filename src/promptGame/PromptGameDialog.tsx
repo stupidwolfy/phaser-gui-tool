@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import webLLMLicense from '../../node_modules/@mlc-ai/web-llm/LICENSE?url';
-import type { RunProfile } from '../core/padRun';
+import { layoutDescriptions, type RunProfile } from '../core/padRun';
 import { examplePrompts, parseBlueprint, promptLimit } from './blueprint';
 import type { GenerationMessage } from './protocol';
 import './promptGame.css';
@@ -98,7 +98,7 @@ export default function PromptGameDialog({ onClose, onApply }: {
     <dialog className="templates prompt-game" ref={dialog} aria-labelledby="prompt-game-title" onClose={onClose}
       onKeyDown={event => event.stopPropagation()}>
       <h2 id="prompt-game-title">Generate a 2D game from a prompt</h2>
-      <p>Describe a small top-down collect-and-avoid game in English. Qwen2.5 0.5B runs in your browser over WebGPU.</p>
+      <p>Describe a small top-down collect-and-avoid game in English. Request arena, lanes or pillars. Qwen2.5 0.5B runs in your browser over WebGPU.</p>
       <p>The first generation downloads about 291 MB and caches the model in this browser. The model can download again if the cache is cleared. Your prompt stays on this device.</p>
       <a href={webLLMLicense} target="_blank" rel="noopener noreferrer">WebLLM license</a>
       <label htmlFor="prompt-game-text">Game prompt</label>
@@ -115,6 +115,7 @@ export default function PromptGameDialog({ onClose, onApply }: {
       {error && <p role="alert">{error}</p>}
       {blueprint && <section aria-label="Blueprint preview">
         <h3>{blueprint.title}</h3>
+        <p>{layoutDescriptions[blueprint.layout ?? 'arena']}</p>
         <p>Collect {blueprint.pickups} · {blueprint.collectible} · {blueprint.points} points each</p>
         <p>Avoid {blueprint.hazard} · {blueprint.health} starting HP</p>
         <p>Palette {blueprint.palette} · Movement {blueprint.speed}</p>
