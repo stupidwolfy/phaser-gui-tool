@@ -105,6 +105,7 @@ import {
 } from '../core/schema';
 import { variableKeysOf } from '../io/exportPhaser';
 import { AssetPicker, AssetSummary, SheetSection } from './AssetPicker';
+import { SpritePngImport } from './SpritePngImport';
 import { AudioSection } from './AudioPicker';
 import { FontPicker } from './FontPicker';
 import { SolidPalette, TilePalette } from './TilePalette';
@@ -4361,6 +4362,7 @@ function NodeInspector({ node }: { node: GameObjectNode }) {
               selectedAssetId={node.props.assetId}
               onPick={(assetId) => setProp({ assetId })}
             />
+            <SpritePngImport spriteId={node.id} />
           </Section>
 
           {node.props.assetId && (
