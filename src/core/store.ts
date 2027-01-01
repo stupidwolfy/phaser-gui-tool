@@ -482,7 +482,7 @@ export interface EditorState {
   commitMove: () => void;
 
   // -- assets ----------------------------------------------------------------
-  addAsset: (asset: ImageAsset) => void;
+  addAsset: (asset: ImageAsset, spriteId?: string) => void;
   /**
    * Removes an image and clears it from every sprite pointing at it, in one
    * undo step. Dropping only the asset would leave dangling references in a
@@ -2475,8 +2475,18 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
     commitMove: () => set({ selectedIds: [], moveOrigins: [] }),
 
-    addAsset: (asset) =>
-      editProject((project) => ({ ...project, assets: [...project.assets, asset] })),
+    addAsset: (asset, spriteId) =>
+      editProject((project) => {
+        if (spriteId && findNode(activeScene(project).children, spriteId)?.type !== 'sprite') return project;
+        const next = { ...project, assets: [...project.assets, asset] };
+        if (!spriteId) return next;
+        return withActiveScene(next, (scene) => ({
+          ...scene,
+          children: mapNode(scene.children, spriteId, (node) => node.type === 'sprite'
+            ? { ...node, props: { ...node.props, assetId: asset.id, frame: 0, animationId: null } }
+            : node),
+        }));
+      }),
 
     removeAsset: (id) =>
       editProject((project) => {

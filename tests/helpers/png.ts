@@ -47,11 +47,11 @@ export function solidPng(width: number, height: number, hex: string): Buffer {
 export function rectsPng(
   width: number,
   height: number,
-  backgroundHex: string,
+  backgroundHex: string | null,
   rects: readonly { x: number; y: number; w: number; h: number; hex: string }[],
 ): Buffer {
   const raw = Buffer.alloc(height * (1 + width * 4));
-  const background = rgb(backgroundHex);
+  const background = backgroundHex === null ? [0, 0, 0] : rgb(backgroundHex);
 
   for (let y = 0; y < height; y += 1) {
     const start = y * (1 + width * 4);
@@ -65,7 +65,7 @@ export function rectsPng(
       raw[i] = r;
       raw[i + 1] = g;
       raw[i + 2] = b;
-      raw[i + 3] = 255;
+      raw[i + 3] = hit || backgroundHex !== null ? 255 : 0;
     }
   }
 

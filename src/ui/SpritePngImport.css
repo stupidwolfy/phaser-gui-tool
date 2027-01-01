@@ -1,0 +1,37 @@
+.sprite-png-review.templates {
+  box-sizing: border-box;
+  width: min(25rem, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+}
+
+.sprite-png-review .sprite-png-review__field {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.sprite-png-review__field input {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.sprite-png-review__figure {
+  margin: 12px 0;
+  text-align: center;
+}
+
+.sprite-png-review__figure img {
+  display: block;
+  width: 144px;
+  height: 144px;
+  max-width: 100%;
+  margin: 0 auto 6px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: repeating-conic-gradient(#c9cdd5 0% 25%, #8190a3 0% 50%) 0 0 / 18px 18px;
+}

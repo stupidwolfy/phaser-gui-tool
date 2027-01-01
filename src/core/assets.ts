@@ -46,14 +46,14 @@ const decoded = new Map<string, HTMLImageElement>();
 export const decodedImage = (dataUrl: string): HTMLImageElement | undefined =>
   decoded.get(dataUrl);
 
-export function decodeImage(dataUrl: string): Promise<HTMLImageElement> {
+export function decodeImage(dataUrl: string, cache = true): Promise<HTMLImageElement> {
   const cached = decoded.get(dataUrl);
   if (cached) return Promise.resolve(cached);
 
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => {
-      decoded.set(dataUrl, image);
+      if (cache) decoded.set(dataUrl, image);
       resolve(image);
     };
     image.onerror = () => reject(new ImageImportError("That image couldn't be decoded."));
@@ -90,12 +90,12 @@ export interface ImportedImage {
  * rasterises SVG at import time, so a sprite's intrinsic size is a real number
  * of pixels rather than something the renderer has to resolve later.
  */
-export async function importImageFile(file: File): Promise<ImportedImage> {
+export async function importImageFile(file: File, { cache = true } = {}): Promise<ImportedImage> {
   if (!file.type.startsWith('image/')) {
     throw new ImageImportError(`${file.name} is not an image.`);
   }
 
-  const source = await decodeImage(await readAsDataUrl(file));
+  const source = await decodeImage(await readAsDataUrl(file), cache);
   const { naturalWidth, naturalHeight } = source;
   if (naturalWidth === 0 || naturalHeight === 0) {
     throw new ImageImportError(`${file.name} has no dimensions.`);
@@ -124,10 +124,9 @@ export async function importImageFile(file: File): Promise<ImportedImage> {
     );
   }
 
-  // Pre-seed the cache under the stored key: the re-encoded data URL is a
-  // different string from the source file's, and it is the one every sprite
-  // will ask for from here on.
-  await decodeImage(dataUrl);
+  // Validate the stored encoding. Imports also pre-seed the cache under
+  // this key, which is the one sprites use instead of the source file's URL.
+  await decodeImage(dataUrl, cache);
 
   return {
     resized: scale < 1,
@@ -140,6 +139,48 @@ export async function importImageFile(file: File): Promise<ImportedImage> {
       height,
     },
   };
+}
+
+export const MAX_SPRITE_PNG_EDGE = 256;
+export const MAX_SPRITE_PNG_BYTES = 512 * 1024;
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/** Bound the file and its decoded size before handing it to the browser decoder. */
+export async function reviewSpritePng(file: File): Promise<ImageAsset> {
+  if (file.size > MAX_SPRITE_PNG_BYTES)
+    throw new ImageImportError('Choose a PNG no larger than 512 KiB.');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const pngError = 'Choose a complete PNG image.';
+  if (bytes.length < 33 || !PNG_SIGNATURE.every((byte, index) => bytes[index] === byte))
+    throw new ImageImportError(pngError);
+  const view = new DataView(bytes.buffer);
+  if (view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452) // IHDR
+    throw new ImageImportError(pngError);
+  const width = view.getUint32(16);
+  const height = view.getUint32(20);
+  if (!width || !height || Math.max(width, height) > MAX_SPRITE_PNG_EDGE)
+    throw new ImageImportError('Choose a sprite between 1×1 and 256×256 pixels.');
+
+  let hasImage = false;
+  for (let offset = 8; offset + 12 <= bytes.length;) {
+    const size = view.getUint32(offset);
+    const type = view.getUint32(offset + 4);
+    offset += size + 12;
+    if (offset > bytes.length) break;
+    if (type === 0x6163544c) // acTL
+      throw new ImageImportError('Export one still frame as PNG and choose it again.');
+    if (type === 0x49444154 && size > 0) hasImage = true; // IDAT
+    if (type === 0x49454e44) { // IEND
+      if (hasImage && size === 0 && offset === bytes.length) {
+        const { asset } = await importImageFile(new File([bytes], file.name || 'Sprite.png', {
+          type: 'image/png',
+        }), { cache: false });
+        return asset;
+      }
+      break;
+    }
+  }
+  throw new ImageImportError(pngError);
 }
 
 /** Human-readable size of an asset, for the picker. */
