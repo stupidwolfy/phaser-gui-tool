@@ -3,6 +3,7 @@ import type Phaser from 'phaser';
 import phaserRuntimeUrl from '../node_modules/phaser/dist/phaser.min.js?url';
 import phaserLicense from '../node_modules/phaser/LICENSE.md?raw';
 import { templateProject, type RunProfile, type Template } from './core/padRun';
+import type { RunGenre } from './promptGame/protocol';
 import { useEditorStore } from './core/store';
 import { BrowserDraft, emptyDraft } from './io/autosave';
 import { type FileHandle, ProjectParseError, downloadFile, encodeDataUrl, openProject, saveProject } from './io/fileIO';
@@ -206,10 +207,10 @@ export default function App({ active, onThree, onMixed, managed = false }: {
     fitView(gameRef.current);
   };
 
-  function applyPromptGame(profile: RunProfile) {
+  function applyPromptGame(profile: RunProfile, genre: RunGenre) {
     if (busy() || (useEditorStore.getState().dirty &&
         !window.confirm('Discard unsaved changes and start a new project?'))) return false;
-    const project = templateProject('topDown', profile);
+    const project = templateProject(genre, profile);
     if (!discardDraft()) return false;
     destination.current = null;
     useEditorStore.getState().loadProject(project, null, true);

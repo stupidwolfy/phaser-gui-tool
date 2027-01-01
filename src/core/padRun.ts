@@ -84,9 +84,9 @@ export function templateScene(template: Template, profile?: RunProfile) {
     contact(shape('Ground', 480, 437, 960, 206, ink), 'collide');
     contact(shape('Lower step', 565, 299, 190, 70, '#49748b'), 'collide');
     contact(shape('Upper step', 810, 264, 300, 140, '#6496a8'), 'collide');
-    caption('Title', 'STEP UP', 158, 42, 44, gold);
+    caption('Title', profile?.title ?? 'STEP UP', 158, 42, profile ? Math.min(38, 440 / profile.title.length) : 44, gold);
     caption('Movement', 'Move ← →    Jump ↑ or ▲', 525, 390, 27);
-    caption('Boost key', '+10 pts   +1 HP', 310, 479, 27, mint);
+    caption('Boost key', `+${points} pts   +1 HP`, 310, 479, 27, mint);
     caption('Hazard key', '−5 pts   −1 HP', 650, 479, 27, coral);
   } else {
     contact(shape('Control deck', 158, 270, 316, 540, ink), 'collide');
@@ -122,10 +122,10 @@ export function templateScene(template: Template, profile?: RunProfile) {
   }
 
   if (side) {
-    pad('First boost', 220, 306, true);
-    pad('Low hazard', 363, 306, false);
-    pad('Step boost', 555, 236, true);
-    pad('Summit boost', 820, 166, true);
+    pad(profile ? `${profile.collectible} 1` : 'First boost', 220, 306, true);
+    pad(profile ? `${profile.hazard} 1` : 'Low hazard', 363, 306, false);
+    if (pickupCount >= 2) pad(profile ? `${profile.collectible} 2` : 'Step boost', 555, 236, true);
+    if (pickupCount >= 3) pad(profile ? `${profile.collectible} 3` : 'Summit boost', 820, 166, true);
   } else {
     const layout = profile?.layout ?? 'arena';
     const walls = {

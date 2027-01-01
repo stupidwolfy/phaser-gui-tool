@@ -1,20 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import webLLMLicense from '../../node_modules/@mlc-ai/web-llm/LICENSE?url';
 import { layoutDescriptions, type RunProfile } from '../core/padRun';
-import { examplePrompts, parseBlueprint, promptLimit } from './blueprint';
-import type { GenerationMessage } from './protocol';
+import { examplePrompts, parseBlueprint, promptLimit, suggestRunGenre } from './blueprint';
+import { runGenreLabels, type GenerationMessage, type GenerationRequest, type RunGenre } from './protocol';
 import './promptGame.css';
 
 const consentKey = 'phaser-gui-tool:prompt-game:download:qwen-32ff081';
 
 export default function PromptGameDialog({ onClose, onApply }: {
   onClose: () => void;
-  onApply: (profile: RunProfile) => boolean;
+  onApply: (profile: RunProfile, genre: RunGenre) => boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const worker = useRef<Worker | null>(null);
   const deadline = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [prompt, setPrompt] = useState('');
+  const [genreOverride, setGenreOverride] = useState<RunGenre>();
+  const genre = genreOverride ?? suggestRunGenre(prompt);
   const [consent, setConsent] = useState(() => {
     try { return localStorage.getItem(consentKey) === 'yes'; }
     catch { return false; }
@@ -88,7 +90,8 @@ export default function PromptGameDialog({ onClose, onApply }: {
         }
       };
       deadline.current = setTimeout(() => fail('Local generation timed out. Check the connection if downloading, or try a shorter prompt.'), 240_000);
-      active.postMessage(prompt.trim());
+      const request: GenerationRequest = { prompt: prompt.trim(), genre };
+      active.postMessage(request);
     } catch {
       fail('The model worker could not start. Reload the editor and try again.');
     }
@@ -98,24 +101,29 @@ export default function PromptGameDialog({ onClose, onApply }: {
     <dialog className="templates prompt-game" ref={dialog} aria-labelledby="prompt-game-title" onClose={onClose}
       onKeyDown={event => event.stopPropagation()}>
       <h2 id="prompt-game-title">Generate a 2D game from a prompt</h2>
-      <p>Describe a small top-down collect-and-avoid game in English. Request arena, lanes or pillars. Qwen2.5 0.5B runs in your browser over WebGPU.</p>
+      <p>Describe a small game in English. Request a top-down arena, lanes or pillars layout, or a side-view platformer with jumping. Qwen2.5 0.5B runs in your browser over WebGPU.</p>
       <p>The first generation downloads about 291 MB and caches the model in this browser. The model can download again if the cache is cleared. Your prompt stays on this device.</p>
       <a href={webLLMLicense} target="_blank" rel="noopener noreferrer">WebLLM license</a>
       <label htmlFor="prompt-game-text">Game prompt</label>
       <textarea id="prompt-game-text" rows={3} maxLength={promptLimit} value={prompt} disabled={running}
         onChange={event => { setPrompt(event.target.value); setBlueprint(null); setError(''); setStatus(''); }} />
       <div className="prompt-game__actions">
-        {examplePrompts.map((example, index) => <button key={example} className="btn" disabled={running}
-          onClick={() => { setPrompt(example); setBlueprint(null); setError(''); setStatus(''); }}>
-          {index === 0 ? 'Try space example' : 'Try forest example'}
+        {Object.entries(examplePrompts).map(([name, example]) => <button key={name} className="btn" disabled={running}
+          onClick={() => { setPrompt(example); setGenreOverride(undefined); setBlueprint(null); setError(''); setStatus(''); }}>
+          Try {name} example
         </button>)}
       </div>
+      <label htmlFor="prompt-game-genre">Game genre</label>
+      <select id="prompt-game-genre" value={genre} disabled={running}
+        onChange={event => setGenreOverride(event.target.value as RunGenre)}>
+        {Object.entries(runGenreLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select>
       {status && <p role="status">{status}</p>}
       {progress !== undefined && <progress aria-label="Model load progress" max={1} value={progress} />}
       {error && <p role="alert">{error}</p>}
       {blueprint && <section aria-label="Blueprint preview">
         <h3>{blueprint.title}</h3>
-        <p>{layoutDescriptions[blueprint.layout ?? 'arena']}</p>
+        <p>{genre === 'platformer' ? 'Steps — use the jump button to climb platforms.' : layoutDescriptions[blueprint.layout ?? 'arena']}</p>
         <p>Collect {blueprint.pickups} · {blueprint.collectible} · {blueprint.points} points each</p>
         <p>Avoid {blueprint.hazard} · {blueprint.health} starting HP</p>
         <p>Palette {blueprint.palette} · Movement {blueprint.speed}</p>
@@ -129,7 +137,7 @@ export default function PromptGameDialog({ onClose, onApply }: {
           </button>
         )}
         {blueprint && <button className="btn" onClick={() => {
-          if (onApply(blueprint)) dialog.current?.close();
+          if (onApply(blueprint, genre)) dialog.current?.close();
         }}>Apply to new project</button>}
         <button className="btn" onClick={() => dialog.current?.close()}>Close</button>
       </div>

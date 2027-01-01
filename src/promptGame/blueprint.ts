@@ -1,10 +1,12 @@
 import { layoutDescriptions, type RunProfile } from '../core/padRun';
+import type { RunGenre } from './protocol';
 
 export const promptLimit = 600;
-export const examplePrompts = [
-  'Make Nebula Run, a fast space game with a pillars layout, 3 stars, comets to avoid, 15 points per star and 5 starting HP.',
-  'Make Forest Trail, a slow forest game with a lanes layout, 2 acorns, thorns to avoid, 6 points per acorn and 2 starting HP.',
-];
+export const examplePrompts = {
+  space: 'Make Nebula Run, a fast space game with a pillars layout, 3 stars, comets to avoid, 15 points per star and 5 starting HP.',
+  forest: 'Make Forest Trail, a slow forest game with a lanes layout, 2 acorns, thorns to avoid, 6 points per acorn and 2 starting HP.',
+  platformer: 'Make a side-view platformer called Canopy Climb. Jump up steps to collect 3 acorns worth 8 points each, avoid thorns, and start with 4 HP. Use a forest palette and normal movement speed.',
+};
 
 const textPattern = /^[A-Za-z0-9][A-Za-z0-9 '&-]*$/;
 const palettes = ['forest', 'space', 'desert', 'ocean'] as const;
@@ -25,6 +27,11 @@ const properties = {
 export const blueprintSchema = JSON.stringify({
   type: 'object', properties, required: Object.keys(properties), additionalProperties: false,
 });
+
+export function suggestRunGenre(prompt: string): RunGenre {
+  if (/\btop[- ]?down\b/i.test(prompt)) return 'topDown';
+  return /\b(?:platformer|side[- ]view|jump(?:s|ing)?)\b/i.test(prompt) ? 'platformer' : 'topDown';
+}
 
 export function parseBlueprint(raw: string): RunProfile {
   if (raw.length > 2048) throw new Error('The model response exceeded the blueprint limit.');

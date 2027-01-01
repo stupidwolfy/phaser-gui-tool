@@ -1,6 +1,6 @@
 import { CreateMLCEngine, type AppConfig, type MLCEngine } from '@mlc-ai/web-llm';
 import { blueprintSchema } from './blueprint';
-import type { GenerationMessage } from './protocol';
+import type { GenerationMessage, GenerationRequest } from './protocol';
 
 const modelId = 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC';
 const config: AppConfig = {
@@ -22,7 +22,7 @@ const config: AppConfig = {
 const send = (message: GenerationMessage) => self.postMessage(message);
 let engine: MLCEngine | undefined;
 
-self.addEventListener('message', async ({ data: prompt }: MessageEvent<string>) => {
+self.addEventListener('message', async ({ data: { prompt, genre } }: MessageEvent<GenerationRequest>) => {
   try {
     if (!engine) {
       const adapter = await navigator.gpu?.requestAdapter();
@@ -37,7 +37,12 @@ self.addEventListener('message', async ({ data: prompt }: MessageEvent<string>) 
     }
     send({ kind: 'generating' });
     const result = await engine.chat.completions.create({
-      messages: [
+      messages: genre === 'platformer' ? [
+        { role: 'system', content: 'Turn the side-view platformer request into JSON. Set layout to arena because the editor builds a fixed set of steps. Copy requested numbers exactly within the supported ranges. Use one short name for each item, with no counts or commas. Use palette forest, space, desert, or ocean; speed slow, normal, or fast; pickups 1-3; points 1-20; health 1-8. Fill in missing details. Output only JSON in English.' },
+        { role: 'user', content: 'Make a side-view platformer called Ice Steps. Jump to collect two crystals for 9 points each. Avoid icicles. Use ocean colors, slow movement and 3 HP.' },
+        { role: 'assistant', content: '{"layout":"arena","title":"Ice Steps","collectible":"Crystal","hazard":"Icicle","palette":"ocean","pickups":2,"points":9,"health":3,"speed":"slow"}' },
+        { role: 'user', content: prompt },
+      ] : [
         { role: 'system', content: 'Turn the game request into JSON. Copy requested numbers exactly within the supported ranges. Use one short name for each item, with no commas. Choose layout arena (open center), lanes (winding corridors), or pillars (four columns). Follow the requested layout. Use palette forest, space, desert, or ocean; speed slow, normal, or fast; pickups 1-3; points 1-20; health 1-8. Fill in missing details. Output only JSON in English.' },
         { role: 'user', content: 'Make an arena desert game called Dune Dash. Collect one gem, avoid rocks, get 4 points per gem, start with 2 HP and move at normal speed.' },
         { role: 'assistant', content: '{"layout":"arena","title":"Dune Dash","collectible":"Gem","hazard":"Rock","palette":"desert","pickups":1,"points":4,"health":2,"speed":"normal"}' },

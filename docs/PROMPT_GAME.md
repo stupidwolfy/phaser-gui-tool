@@ -12,13 +12,21 @@ colliders, variables and visual rules. Edit those in the usual panels, or use
 Play, Save/Open and offline HTML. Project files and game exports carry the scene
 data and the usual game runtime. Model weights and inference stay in the editor.
 
-Ask for **arena** for an open center, **lanes** for a winding route around
-two dividers, or **pillars** for four columns with narrow passages. Review
-the choice before applying. Each layout uses fixed, editable wall and pad
-positions. Earlier blueprints without a layout use arena.
+For a top-down game, ask for **arena** for an open center, **lanes** for a
+winding route around two dividers, or **pillars** for four columns with narrow
+passages. Each layout has three possible pickup positions and two hazards.
+Earlier blueprints without a layout use arena.
 
-Each layout has three possible pickup positions
-and two hazards. The model selects the title, item and hazard names, palette,
+For a side-view game, ask for a platformer with jumping or select
+**Side-view platformer** in **Game genre**. The editor suggests genre from
+explicit wording and lets you change it before generation or at review.
+The platformer uses Step Up's editable ground, two ascending platforms,
+gravity, a ground hazard and up to three pickups. Use Left/Right and Up on a
+keyboard, or the directional pad and jump button on a touchscreen. The model
+fills in blueprint values while the editor supplies the geometry and jump
+physics.
+
+In either genre, the model selects the title, item and hazard names, palette,
 pickup count from 1–3, points per pickup from 1–20, starting HP from 1–8 and one
 of three movement speeds. Pickups add one HP and hazards subtract five points
 and one HP. Restart resets the run. The supported palettes are forest, space,
@@ -59,3 +67,27 @@ The applied Nebula Run scored
 returned to 0 points and 5 HP on Restart. CI fixtures exercise the worker boundary
 and editor without downloading a model. Physical iPad and Android inference have
 not been tested.
+
+## Layout and platformer verification
+
+In a disposable Edge profile on the RTX 5070 Ti, the pinned cached model
+matched all three Reef Run layout requests. Every response selected Pearl,
+Coral, ocean, normal speed, three pickups, seven points per pickup and four
+starting HP. Review took 3.94 s after loading from browser cache, then 0.41 s
+each for lanes and pillars with the model loaded.
+
+Two explicit platformer prompts selected the side-view editor mode and
+returned valid blueprints. Cliff Hop returned desert, slow, two pickups,
+six points and three HP in 0.40 s, with the labels `2 gems` and `Rocks`.
+Canopy Climb returned forest, normal, three Acorns, Thorns, eight points and
+four HP in 0.42 s. The cached checks made zero external requests. When asked
+to classify genre directly in an experimental schema, the small model chose
+platformer for the three top-down prompts. The editor's genre selector keeps
+that choice reviewable while the model fills in the blueprint fields.
+
+The generated Reef Run pillars game and Canopy Climb were saved and exercised
+in editor Play and in standalone HTML with the browser offline. Canopy Climb
+reached all three pickups, incurred hazard damage, showed the completion
+message and reset to zero score and four HP. The exported games made zero HTTP
+requests. Playwright worker fixtures cover desktop and emulated mobile; no
+physical touchscreen device was tested.
