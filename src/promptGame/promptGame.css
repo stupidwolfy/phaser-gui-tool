@@ -30,3 +30,29 @@
   gap: 8px 12px;
 }
 .prompt-game__fields label { display: grid; align-content: end; gap: 4px; }
+.prompt-game__review { border: 0; padding: 0; margin: 0; min-width: 0; }
+.prompt-game__artwork { margin-top: 10px; }
+.prompt-game__artwork summary { cursor: pointer; padding: 8px 0; }
+.prompt-game__role {
+  min-width: 0;
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.prompt-game__sprite {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.prompt-game__sprite img {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: repeating-conic-gradient(#c9cdd5 0% 25%, #8190a3 0% 50%) 0 0 / 14px 14px;
+}
+.prompt-game .prompt-game__sprite-file { display: grid; gap: 4px; margin-top: 4px; }
+.prompt-game__sprite-file input { min-width: 0; width: 100%; font: inherit; }

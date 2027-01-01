@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import webLLMLicense from '../../node_modules/@mlc-ai/web-llm/LICENSE?url';
-import type { RunProfile } from '../core/padRun';
+import type { RunArtwork, RunArtworkRole, RunProfile } from '../core/padRun';
+import { useEditorStore } from '../core/store';
+import { fitRunArtwork } from './artwork';
+import { ArtworkReview } from './ArtworkReview';
 import { blueprintIssue, examplePrompts, parseBlueprint, promptLimit, suggestRunGenre } from './blueprint';
 import { BlueprintReview } from './BlueprintReview';
 import { runGenreLabels, type GenerationMessage, type GenerationRequest, type RunGenre } from './protocol';
@@ -10,7 +13,7 @@ const consentKey = 'phaser-gui-tool:prompt-game:download:qwen-32ff081';
 
 export default function PromptGameDialog({ onClose, onApply }: {
   onClose: () => void;
-  onApply: (profile: RunProfile, genre: RunGenre) => boolean;
+  onApply: (profile: RunProfile, genre: RunGenre, artwork: RunArtwork) => boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const worker = useRef<Worker | null>(null);
@@ -27,6 +30,12 @@ export default function PromptGameDialog({ onClose, onApply }: {
   const [progress, setProgress] = useState<number>();
   const [error, setError] = useState('');
   const [blueprint, setBlueprint] = useState<RunProfile | null>(null);
+  const [artwork, setArtwork] = useState<RunArtwork>({});
+  const [staging, setStaging] = useState<Partial<Record<RunArtworkRole, boolean>>>({});
+  const [applying, setApplying] = useState(false);
+  const [originalProject] = useState(() => useEditorStore.getState().project);
+  const stagingArtwork = Object.values(staging).some(Boolean);
+  const locked = running || applying;
   const reviewIssue = blueprint ? blueprintIssue(blueprint, genre) : '';
 
   function stopWorker() {
@@ -49,7 +58,7 @@ export default function PromptGameDialog({ onClose, onApply }: {
   }
 
   function generate() {
-    if (running || !prompt.trim()) return;
+    if (locked || stagingArtwork || !prompt.trim()) return;
     setError('');
     setBlueprint(null);
     if (!navigator.gpu) {
@@ -99,6 +108,25 @@ export default function PromptGameDialog({ onClose, onApply }: {
     }
   }
 
+  async function apply() {
+    if (!blueprint || reviewIssue || stagingArtwork || locked) return;
+    setError('');
+    setApplying(true);
+    try {
+      const fitted = Object.keys(artwork).length ? await fitRunArtwork(artwork, genre, blueprint) : {};
+      if (!dialog.current?.open) return;
+      if (useEditorStore.getState().project !== originalProject) {
+        setError('The project changed during review. Close and reopen the generator to apply a blueprint.');
+        return;
+      }
+      if (onApply(blueprint, genre, fitted)) dialog.current?.close();
+    } catch {
+      if (dialog.current?.open) setError('The sprite images could not be prepared. Clear or replace them and try again.');
+    } finally {
+      if (dialog.current?.open) setApplying(false);
+    }
+  }
+
   return (
     <dialog className="templates prompt-game" ref={dialog} aria-labelledby="prompt-game-title" onClose={onClose}
       onKeyDown={event => event.stopPropagation()}>
@@ -107,34 +135,43 @@ export default function PromptGameDialog({ onClose, onApply }: {
       <p>The first generation downloads about 291 MB and caches the model in this browser. The model can download again if the cache is cleared. Your prompt stays on this device.</p>
       <a href={webLLMLicense} target="_blank" rel="noopener noreferrer">WebLLM license</a>
       <label htmlFor="prompt-game-text">Game prompt</label>
-      <textarea id="prompt-game-text" rows={3} maxLength={promptLimit} value={prompt} disabled={running}
+      <textarea id="prompt-game-text" rows={3} maxLength={promptLimit} value={prompt} disabled={locked}
         onChange={event => { setPrompt(event.target.value); setError(''); setStatus(''); }} />
       <div className="prompt-game__actions">
-        {Object.entries(examplePrompts).map(([name, example]) => <button key={name} className="btn" disabled={running}
+        {Object.entries(examplePrompts).map(([name, example]) => <button key={name} className="btn" disabled={locked}
           onClick={() => { setPrompt(example); setGenreOverride(undefined); setError(''); setStatus(''); }}>
           Try {name} example
         </button>)}
       </div>
       <label htmlFor="prompt-game-genre">Game genre</label>
-      <select id="prompt-game-genre" value={genre} disabled={running}
+      <select id="prompt-game-genre" value={genre} disabled={locked}
         onChange={event => setGenreOverride(event.target.value as RunGenre)}>
         {Object.entries(runGenreLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
       {status && <p role="status">{status}</p>}
       {progress !== undefined && <progress aria-label="Model load progress" max={1} value={progress} />}
       {error && <p role="alert">{error}</p>}
-      {blueprint && <BlueprintReview profile={blueprint} genre={genre} issue={reviewIssue} onChange={setBlueprint} />}
+      {blueprint && <fieldset className="prompt-game__review" disabled={applying}>
+        <BlueprintReview profile={blueprint} genre={genre} issue={reviewIssue} onChange={setBlueprint} />
+        <ArtworkReview artwork={artwork}
+          onChange={(role, asset) => setArtwork(previous => {
+            const next = { ...previous };
+            if (asset) next[role] = asset;
+            else delete next[role];
+            return next;
+          })}
+          onBusy={(role, busy) => setStaging(previous => ({ ...previous, [role]: busy }))} />
+      </fieldset>}
       <div className="prompt-game__actions">
         {running ? <button className="btn" onClick={() => {
           stopWorker(); setRunning(false); setProgress(undefined); setStatus('Generation canceled.');
         }}>Cancel generation</button> : (
-          <button className="btn btn--primary" disabled={!prompt.trim()} onClick={generate}>
+          <button className="btn btn--primary" disabled={!prompt.trim() || applying || stagingArtwork} onClick={generate}>
             {blueprint ? 'Regenerate blueprint' : consent ? 'Generate locally' : 'Download model and generate'}
           </button>
         )}
-        {blueprint && <button className="btn" disabled={!!reviewIssue} onClick={() => {
-          if (!reviewIssue && onApply(blueprint, genre)) dialog.current?.close();
-        }}>Apply to new project</button>}
+        {blueprint && <button className="btn" disabled={!!reviewIssue || applying || stagingArtwork}
+          onClick={() => void apply()}>{applying ? 'Preparing project…' : 'Apply to new project'}</button>}
         <button className="btn" onClick={() => dialog.current?.close()}>Close</button>
       </div>
     </dialog>

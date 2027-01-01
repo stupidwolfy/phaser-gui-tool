@@ -1,5 +1,5 @@
 import { createNode, createScene, defaultPhysicsBody, projectWithScene } from './defaults';
-import { defaultControls, newId, type GameObjectNode, type Project, type SceneRule } from './schema';
+import { defaultControls, newId, type GameObjectNode, type ImageAsset, type Project, type SceneRule } from './schema';
 
 export type Template = 'blank' | 'topDown' | 'platformer';
 export const layoutDescriptions = {
@@ -23,6 +23,16 @@ export interface RunProfile {
 }
 
 export const defaultRunRules = { hazardDamage: 1, winScore: 0, loseAtZero: false };
+export const runArtworkRoles = { player: 'Player', pickup: 'Pickup', hazard: 'Hazard' };
+export type RunArtworkRole = keyof typeof runArtworkRoles;
+export type RunArtwork = Partial<Record<RunArtworkRole, ImageAsset>>;
+
+export function runActorBox(template: Exclude<Template, 'blank'>, role: RunArtworkRole, hasEnding: boolean) {
+  if (role === 'player') return { width: 48, height: 48 };
+  if (template === 'topDown') return { width: 76, height: 76 };
+  // Preserve the clearance for the slowest platformer around a run-ending hazard.
+  return { width: role === 'hazard' && hasEnding ? 28 : 54, height: 54 };
+}
 
 const palettes = {
   forest: ['#1f3830', '#102a20', '#87f59c', '#ff906b', '#ffdd77'],
@@ -33,7 +43,7 @@ const palettes = {
 
 /** A regular editable scene and its project variables. Every invocation owns
  * its IDs, including the references in labels, collision pairs and actions. */
-export function templateScene(template: Template, profile?: RunProfile) {
+export function templateScene(template: Template, profile?: RunProfile, artwork: RunArtwork = {}) {
   if (template === 'blank') return { scene: createScene('MainScene'), variables: [] };
   const side = template === 'platformer';
   const scene = createScene(side ? 'StepUp' : 'PadRun');
@@ -75,8 +85,20 @@ export function templateScene(template: Template, profile?: RunProfile) {
     return node;
   }
 
-  const player = createNode('ellipse', side ? 100 : 638, 310, 'Player');
-  Object.assign(player.props, { width: 48, height: 48, fill: gold });
+  function actor(role: RunArtworkRole, name: string, x: number, y: number, fill: string) {
+    const asset = artwork[role];
+    if (asset) {
+      const node = createNode('sprite', x, y, name);
+      if (node.type !== 'sprite') throw new Error('Expected sprite');
+      node.props.assetId = asset.id;
+      return node;
+    }
+    const node = createNode(role === 'player' ? 'ellipse' : 'rectangle', x, y, name);
+    Object.assign(node.props, { ...runActorBox(side ? 'platformer' : 'topDown', role, !!ended), fill });
+    return node;
+  }
+
+  const player = actor('player', 'Player', side ? 100 : 638, 310, gold);
   player.physics = { ...defaultPhysicsBody(), shape: side ? 'box' : 'circle', allowGravity: side };
   const speed = profile ? { slow: 150, normal: 220, fast: 300 }[profile.speed] : 220;
   player.controls = { ...defaultControls(), mode: side ? 'platformer' : 'topDown', speed, jump: 430, touch: true };
@@ -115,11 +137,10 @@ export function templateScene(template: Template, profile?: RunProfile) {
   caption('Restart', 'Restart', 864, 42, 27);
 
   function pad(name: string, x: number, y: number, positive: boolean) {
-    const size = side ? 54 : 76;
-    // Leave room for the slowest platformer to clear a run-ending floor hazard.
-    const width = side && ended && !positive ? 28 : size;
-    const tile = shape(name, x, y, width, size, positive ? mint : coral);
-    const sign = caption(name + ' sign', positive ? '+' : '−', x, y, 50, ink);
+    const role = positive ? 'pickup' : 'hazard';
+    const tile = actor(role, name, x, y, positive ? mint : coral);
+    scene.children.push(tile);
+    const sign = artwork[role] ? undefined : caption(name + ' sign', positive ? '+' : '−', x, y, 50, ink);
     rules.push({
       id: newId(), name, when: { kind: 'collide', ...contact(tile, 'overlap') },
       conditions: duringRun,
@@ -127,7 +148,7 @@ export function templateScene(template: Template, profile?: RunProfile) {
         { kind: 'addVar', variableId: score.id, by: positive ? points : -5 },
         { kind: 'addVar', variableId: health.id, by: positive ? 1 : -hazardDamage },
         { kind: 'destroy', nodeId: tile.id },
-        { kind: 'destroy', nodeId: sign.id },
+        ...(sign ? [{ kind: 'destroy' as const, nodeId: sign.id }] : []),
       ],
     });
     if (positive) rules[rules.length - 1].do.push({ kind: 'addVar', variableId: boosts.id, by: 1 });
@@ -227,10 +248,11 @@ export function templateScene(template: Template, profile?: RunProfile) {
   return { scene, variables };
 }
 
-export function templateProject(template: Template, profile?: RunProfile): Project {
-  const { scene, variables } = templateScene(template, profile);
+export function templateProject(template: Template, profile?: RunProfile, artwork: RunArtwork = {}): Project {
+  const { scene, variables } = templateScene(template, profile, artwork);
   const name = profile?.title ?? (template === 'topDown' ? 'Pad Run' : template === 'platformer' ? 'Step Up' : 'Untitled Project');
   const project = projectWithScene(name, scene);
   if (template === 'blank') return project;
-  return { ...project, variables, settings: { renderer: 'canvas' } };
+  const assets = [...new Map(Object.values(artwork).map(asset => [asset.id, asset])).values()];
+  return { ...project, assets, variables, settings: { renderer: 'canvas', ...(assets.length ? { pixelArt: true } : {}) } };
 }

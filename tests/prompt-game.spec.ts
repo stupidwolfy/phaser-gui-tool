@@ -1,9 +1,11 @@
 import { readFile, writeFile } from 'node:fs/promises';
+import { strFromU8, unzipSync } from 'fflate';
 import { pathToFileURL } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { templateScene } from '../src/core/padRun';
+import { runActorBox, templateScene } from '../src/core/padRun';
 import { asksForRules, baseBlueprintSchema, blueprintIssue, blueprintSchema, parseBlueprint, suggestRunGenre } from '../src/promptGame/blueprint';
 import { EditorPage } from './helpers/editor';
+import { solidPng } from './helpers/png';
 
 const profile = {
   title: 'Nebula Run', collectible: 'Star', hazard: 'Comet', palette: 'space',
@@ -58,6 +60,9 @@ test('blueprint review catches unreachable win and loss settings while keeping l
 });
 
 test('platformer blueprints select Step Up controls and a bounded pickup goal', () => {
+  expect(runActorBox('platformer', 'player', true)).toEqual({ width: 48, height: 48 });
+  expect(runActorBox('platformer', 'pickup', true)).toEqual({ width: 54, height: 54 });
+  expect(runActorBox('platformer', 'hazard', true)).toEqual({ width: 28, height: 54 });
   expect(suggestRunGenre('Make a platformer where I jump for gems.')).toBe('platformer');
   expect(suggestRunGenre('Can I collect stars in a side-view game?')).toBe('platformer');
   expect(suggestRunGenre('A top-down game with jumping frogs.')).toBe('topDown');
@@ -359,10 +364,18 @@ test('unsupported WebGPU reports an error before starting the model worker', asy
   expect(workerLoads).toBe(0);
 });
 
-test('corrected blueprint ends the game on win or loss and restarts online and offline', async ({ page, context, isMobile }, info) => {
+for (const withArt of [false, true]) test(
+  `corrected blueprint ${withArt ? 'with role images ' : ''}ends the game on win or loss and restarts in Play and offline`,
+  async ({ page, context, isMobile }, info) => {
   test.slow();
   await context.addInitScript(() => {
     Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      if (this.name !== 'slow-role.png') return read.call(this);
+      return new Promise<void>(resolve => Object.assign(window, { finishSlowPng: resolve }))
+        .then(() => read.call(this));
+    };
     const hud: Record<string, number | string> = {};
     Object.assign(window, { hud });
     const draw = CanvasRenderingContext2D.prototype.fillText;
@@ -375,16 +388,20 @@ test('corrected blueprint ends the game on win or loss and restarts online and o
     };
   });
   await page.route(/\/assets\/prompt-game\.worker-[^/]+\.js$/, route => route.fulfill({
-    contentType: 'text/javascript', body: `self.onmessage = () => self.postMessage({
-      kind: 'result', output: JSON.stringify(${JSON.stringify({
+    contentType: 'text/javascript', body: `self.onmessage = ({data}) => {
+      if (Object.keys(data).sort().join() !== 'genre,prompt') throw new Error('Unexpected model input');
+      self.postMessage({kind: 'result', output: JSON.stringify(${JSON.stringify({
         ...profile, collectible: 'Pearl 1, Pearl 2', layout: 'arena', health: 1, hazardDamage: 2, winScore: 50, loseAtZero: true,
-      })})
-    });`,
+      })})});
+    };`,
   }));
   const editor = await EditorPage.open(page, isMobile);
   await editor.addObject('Rectangle');
   await editor.setField('Name', 'Keep until Apply');
   await editor.closePanels();
+  const draft = () => page.evaluate(() => localStorage.getItem('phaser-gui-tool:draft:v1'));
+  await expect.poll(draft).toContain('Keep until Apply');
+  const original = await draft();
   const dialog = await openGenerator(editor, page, isMobile);
   const prompt = dialog.getByLabel('Game prompt');
   await prompt.fill('A timed test of the score goal');
@@ -395,6 +412,19 @@ test('corrected blueprint ends the game on win or loss and restarts online and o
   await expect(apply).toBeDisabled();
   const title = preview.getByLabel('Game title');
   const target = preview.getByLabel(/Winning score/);
+  const imageFile = (name: string, width: number, height: number, color: string) =>
+    ({ name, mimeType: 'image/png', buffer: solidPng(width, height, color) });
+  const artwork = dialog.locator('details', { hasText: 'Optional sprite images' });
+  async function choose(role: string, file: ReturnType<typeof imageFile>) {
+    const input = artwork.getByLabel(`${role} PNG`, { exact: true });
+    await input.setInputFiles(file);
+    await expect(artwork.getByAltText(`${role} sprite preview`)).toBeVisible();
+    await expect(artwork.getByText(file.name, { exact: false })).toBeVisible();
+  }
+  if (withArt) {
+    await artwork.getByText('Optional sprite images', { exact: true }).click();
+    await choose('Player', imageFile('runner.png', 18, 6, '#d5206a'));
+  }
   await preview.getByLabel('Pickup name').fill('Pearl');
   await expect(preview.getByRole('alert')).toContainText('at most 14');
   await title.fill('Manual title');
@@ -403,18 +433,45 @@ test('corrected blueprint ends the game on win or loss and restarts online and o
   await dialog.getByRole('button', { name: 'Regenerate blueprint' }).click();
   await expect(title).toHaveValue('Nebula Run');
   await expect(target).toHaveValue('50');
+  if (withArt) {
+    await artwork.getByText('Optional sprite images', { exact: true }).click();
+    await expect(artwork.getByText('runner.png', { exact: false })).toBeVisible();
+    await artwork.getByLabel('Player PNG', { exact: true }).setInputFiles({
+      name: 'invalid.png', mimeType: 'image/png', buffer: Buffer.from('not a PNG'),
+    });
+    await expect(artwork.getByRole('alert')).toContainText('complete PNG');
+    await expect(artwork.getByText('runner.png', { exact: false })).toBeVisible();
+    await choose('Pickup', imageFile('discard.png', 9, 21, '#8253d1'));
+    await artwork.getByRole('button', { name: 'Clear pickup image' }).click();
+    await expect(artwork.getByAltText('Pickup sprite preview')).toHaveCount(0);
+    await choose('Pickup', imageFile('pearl.png', 8, 24, '#18fe5a'));
+    await choose('Hazard', imageFile('coral.png', 25, 5, '#fa230b'));
+  }
   await title.fill('Edited Reef');
   await preview.getByLabel('Pickup name').fill('Pearl');
   await preview.getByLabel('Layout').selectOption('lanes');
   await target.fill('7');
   await expect(preview).toContainText('Win at 7 points. Lose at zero HP.');
   await expect(preview).toContainText('Hazards cost 2 HP');
+  if (withArt) {
+    await artwork.getByLabel('Player PNG', { exact: true }).setInputFiles(imageFile('slow-role.png', 19, 11, '#333333'));
+    await expect(artwork.getByRole('status')).toHaveText('Reading player PNG…');
+    await expect(apply).toBeDisabled();
+    await artwork.getByRole('button', { name: 'Clear player image' }).click();
+    await expect(artwork.getByAltText('Player sprite preview')).toHaveCount(0);
+    await choose('Player', imageFile('runner.png', 18, 6, '#d5206a'));
+    await page.evaluate(() => (window as Window & { finishSlowPng?: () => void }).finishSlowPng?.());
+  }
   await expect(apply).toBeEnabled();
-  page.once('dialog', confirmation => void confirmation.dismiss());
+  const dismissed = page.waitForEvent('dialog').then(confirmation => confirmation.dismiss());
   await apply.click();
+  await dismissed;
+  await expect(apply).toBeEnabled();
   await expect(preview.getByLabel('Game title')).toHaveValue('Edited Reef');
-  page.once('dialog', confirmation => void confirmation.accept());
+  expect(await draft()).toBe(original);
+  const accepted = page.waitForEvent('dialog').then(confirmation => confirmation.accept());
   await apply.click();
+  await accepted;
   await expect(dialog).toHaveCount(0);
 
   await editor.selectInTree('Pearl 1');
@@ -430,25 +487,55 @@ test('corrected blueprint ends the game on win or loss and restarts online and o
   await writeFile(archive, saved.archive);
   await editor.newProject('Blank');
   await editor.openFile(archive);
-  const reopened = JSON.parse((await editor.saveToFile()).contents);
+  const reopenedFile = await editor.saveToFile();
+  const reopened = JSON.parse(reopenedFile.contents);
   expect(reopened.name).toBe('Edited Reef');
   expect(reopened.scenes[0].rules.map((rule: { name: string }) => rule.name))
     .toEqual(expect.arrayContaining(['Winning score reached', 'Pickups exhausted', 'Health depleted', 'Restart run']));
+  const savedEntries = unzipSync(saved.archive);
+  const reopenedEntries = unzipSync(reopenedFile.archive);
+  const manifest = JSON.parse(strFromU8(savedEntries['project.json']));
+  const imageBytes: string[] = [];
+  if (withArt) {
+    expect(manifest.assets.map(({ name, width, height }: { name: string; width: number; height: number }) =>
+      [name, width, height])).toEqual([
+      ['runner.png', 48, 48], ['pearl.png', 76, 76], ['coral.png', 76, 76],
+    ]);
+    const nodes = reopened.scenes[0].children;
+    for (const [index, names] of [['Player'], ['Gold Pearl', 'Pearl 2'], ['Comet 1', 'Comet 2']].entries()) {
+      const asset = manifest.assets[index];
+      expect(reopenedEntries[asset.path]).toEqual(savedEntries[asset.path]);
+      imageBytes.push(Buffer.from(savedEntries[asset.path]).toString('base64'));
+      for (const name of names) expect(nodes.find((node: { name: string }) => node.name === name)).toMatchObject({
+        type: 'sprite', props: { assetId: asset.id },
+      });
+    }
+  } else expect(manifest.assets).toEqual([]);
 
   async function play(canvas: Locator) {
-    const state = () => canvas.evaluate(el => {
+    const state = () => canvas.evaluate((el, withArt) => {
       const data = (el as HTMLCanvasElement).getContext('2d')!.getImageData(0, 310, 960, 1).data;
-      const player = data.some((value, index) => index % 4 === 0 && value === 255 && data[index + 1] === 224 && data[index + 2] === 145);
-      return { player, ...(window as Window & { hud?: object }).hud };
-    });
-    const start = { player: true, Score: 0, HP: 1, goal: 'Score 7 to win' };
-    const won = { player: false, Score: 7, HP: 2, goal: 'You win!' };
-    const lost = { player: false, Score: -5, HP: 0, goal: 'Game over · 0 HP' };
+      const has = ([r, g, b]: number[]) =>
+        data.some((value, index) => index % 4 === 0 && value === r && data[index + 1] === g && data[index + 2] === b);
+      return {
+        player: has(withArt ? [213, 32, 106] : [255, 224, 145]),
+        ...(withArt ? { pickup: has([24, 254, 90]), hazard: has([250, 35, 11]) } : {}),
+        ...(window as Window & { hud?: object }).hud,
+      };
+    }, withArt);
+    const artState = (pickup: boolean, hazard: boolean) => withArt ? { pickup, hazard } : {};
+    const start = { player: true, Score: 0, HP: 1, goal: 'Score 7 to win', ...artState(true, true) };
+    const won = { player: false, Score: 7, HP: 2, goal: 'You win!', ...artState(false, true) };
+    const lost = { player: false, Score: -5, HP: 0, goal: 'Game over · 0 HP', ...artState(true, false) };
     await expect.poll(state).toEqual(start);
     await canvas.screenshot();
     const host = canvas.page();
     const touch = isMobile ? await context.newCDPSession(host) : null;
-    if (!touch) await canvas.click();
+    if (!touch) {
+      await canvas.click();
+      // The canvas can render before Chromium has routed focus to its iframe.
+      await expect.poll(() => canvas.evaluate(() => document.hasFocus())).toBe(true);
+    }
     let touchId = 0;
     async function hold(x: number, y: number, key: string | null, check: () => Promise<void>) {
       let box = (await canvas.boundingBox())!;
@@ -497,7 +584,9 @@ test('corrected blueprint ends the game on win or loss and restarts online and o
   }).click();
   const file = info.outputPath('reef.html');
   await (await download).saveAs(file);
-  expect(await readFile(file, 'utf8')).not.toMatch(/prompt-game\.worker|Qwen2\.5/);
+  const html = await readFile(file, 'utf8');
+  expect(html).not.toMatch(/prompt-game\.worker|Qwen2\.5/);
+  for (const image of imageBytes) expect(html).toContain(image);
   const offline = await context.newPage();
   const requests: string[] = [];
   offline.on('request', request => { if (/^https?:/.test(request.url())) requests.push(request.url()); });
