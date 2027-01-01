@@ -15,6 +15,20 @@ colliders, variables and visual rules. Edit those in the usual panels, or use
 Play, Save/Open and offline HTML. Project files and game exports carry the scene
 data and the usual game runtime. Model weights and inference stay in the editor.
 
+Open **Optional sprite images** in review to choose separate local PNGs for
+the player, pickups and hazards. Each field shows the source image and native
+size. Choose another PNG to replace it or clear the field to use the default
+shape. Selections stay available when regenerating the blueprint within the
+same dialog. Closing the dialog discards them.
+
+The editor embeds only the selected roles. It fits each sprite into the
+original collision box using nearest-neighbor sampling and transparent
+padding, so a wide or tall source image does not change how a jump, pickup or
+collision works. Instances reuse the same embedded image. You can replace the
+images or edit the resulting sprites after applying. Only the text prompt and
+genre go to the local model worker. The PNGs stay in the editor and its
+ordinary project and game exports.
+
 For a top-down game, ask for **arena** for an open center, **lanes** for a
 winding route around two dividers, or **pillars** for four columns with narrow
 passages. Each layout has three possible pickup positions and two hazards.

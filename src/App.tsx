@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type Phaser from 'phaser';
 import phaserRuntimeUrl from '../node_modules/phaser/dist/phaser.min.js?url';
 import phaserLicense from '../node_modules/phaser/LICENSE.md?raw';
-import { templateProject, type RunProfile, type Template } from './core/padRun';
+import { templateProject, type RunArtwork, type RunProfile, type Template } from './core/padRun';
 import type { RunGenre } from './promptGame/protocol';
 import { useEditorStore } from './core/store';
 import { BrowserDraft, emptyDraft } from './io/autosave';
@@ -207,13 +207,14 @@ export default function App({ active, onThree, onMixed, managed = false }: {
     fitView(gameRef.current);
   };
 
-  function applyPromptGame(profile: RunProfile, genre: RunGenre) {
+  function applyPromptGame(profile: RunProfile, genre: RunGenre, artwork: RunArtwork) {
     if (busy() || (useEditorStore.getState().dirty &&
         !window.confirm('Discard unsaved changes and start a new project?'))) return false;
-    const project = templateProject(genre, profile);
+    const project = templateProject(genre, profile, artwork);
     if (!discardDraft()) return false;
     destination.current = null;
     useEditorStore.getState().loadProject(project, null, true);
+    setFileStatus('No file attached');
     fitView(gameRef.current);
     return true;
   }
