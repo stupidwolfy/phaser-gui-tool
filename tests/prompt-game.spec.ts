@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { templateScene } from '../src/core/padRun';
-import { blueprintSchema, parseBlueprint } from '../src/promptGame/blueprint';
+import { blueprintSchema, parseBlueprint, suggestRunGenre } from '../src/promptGame/blueprint';
 import { EditorPage } from './helpers/editor';
 
 const profile = {
@@ -22,6 +22,9 @@ test('prompt blueprints accept only bounded game data', () => {
     { ...profile, health: 0 },
     { ...profile, palette: 'javascript:alert(1)' },
     { ...profile, code: 'alert(1)' },
+    { ...profile, genre: 'racing' },
+    { ...profile, genre: null },
+    { ...profile, genre: 'platformer', jump: 900 },
     { ...profile, ['__proto__']: {} },
     ...['maze', null, ['arena'], { x: 638, y: 310 }, '__proto__'].map(layout => ({ ...profile, layout })),
     { ...profile, layout: 'arena', walls: [] },
@@ -29,6 +32,23 @@ test('prompt blueprints accept only bounded game data', () => {
   ]) expect(() => parseBlueprint(JSON.stringify(value))).toThrow();
   expect(() => parseBlueprint('{')).toThrow(/complete JSON/);
   expect(() => parseBlueprint(' '.repeat(2049))).toThrow(/limit/);
+});
+
+test('platformer blueprints select Step Up controls and a bounded pickup goal', () => {
+  expect(suggestRunGenre('Make a platformer where I jump for gems.')).toBe('platformer');
+  expect(suggestRunGenre('Can I collect stars in a side-view game?')).toBe('platformer');
+  expect(suggestRunGenre('A top-down game with jumping frogs.')).toBe('topDown');
+  expect(suggestRunGenre('Make Reef Run with a pillars layout.')).toBe('topDown');
+  for (const pickups of [1, 2, 3]) {
+    const data = parseBlueprint(JSON.stringify({ ...profile, pickups }));
+    const { scene, variables } = templateScene('platformer', data);
+    expect(scene.physics).toMatchObject({ engine: 'arcade', gravityY: 920 });
+    expect(scene.children.find(node => node.name === 'Player')?.controls)
+      .toMatchObject({ mode: 'platformer', jump: 430, speed: 300, touch: true });
+    expect(scene.children.filter(node => /^Star \d$/.test(node.name))).toHaveLength(pickups);
+    expect(scene.rules?.find(rule => rule.name === 'All boosts collected')?.conditions)
+      .toEqual([{ variableId: variables[2].id, op: 'eq', value: pickups }]);
+  }
 });
 
 test('every allowed layout has separate bodies and safe paths to every pickup', () => {
@@ -79,20 +99,27 @@ async function openGenerator(editor: EditorPage, page: Page, mobile: boolean) {
   return page.getByRole('dialog', { name: 'Generate a 2D game from a prompt' });
 }
 
-for (const [layout, label, wallName, starX] of [
+for (const [layout, label, wallName, starX, genre] of [
   [undefined, 'Arena', 'West wall', 788],
   ['lanes', 'Lanes', 'Upper divider', 756],
   ['pillars', 'Pillars', 'Northwest pillar', 864],
+  ['arena', 'Steps', 'Lower step', 220, 'platformer'],
 ] as const) test(label + ' prompt review, cancellation and errors keep the editor intact and the applied game plays offline', async ({ page, context, isMobile }, info) => {
   test.slow();
+  const side = genre === 'platformer';
   await context.addInitScript(() => {
     Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
     const hud: Record<string, number> = {};
-    Object.assign(window, { hud });
+    const painted = new Set<string>();
+    Object.assign(window, { hud, painted });
     const draw = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function (text, x, y, width?) {
       const match = /^(Score|HP)\s+(-?\d+)$/.exec(text);
-      if (match) hud[match[1]] = Number(match[2]);
+      if (match) {
+        hud[match[1]] = Number(match[2]);
+        painted.add(`${hud.Score}:${hud.HP}`);
+      }
+      if (text === 'All items found!') painted.add(text);
       if (width === undefined) draw.call(this, text, x, y);
       else draw.call(this, text, x, y, width);
     };
@@ -102,11 +129,12 @@ for (const [layout, label, wallName, starX] of [
   await page.route(/\/assets\/prompt-game\.worker-[^/]+\.js$/, route => {
     workerLoads++;
     return route.fulfill({ contentType: 'text/javascript', body: `
-      self.onmessage = ({data}) => {
+      self.onmessage = ({data: {prompt: data, genre}}) => {
         if (data === 'Wait') self.postMessage({kind:'progress',progress:0.25,text:'Fixture loading'});
         else if (data === 'Fail') self.postMessage({kind:'error',message:'Fixture model could not load.'});
         else if (data === 'Bad layout') self.postMessage({kind:'result',output:JSON.stringify(${JSON.stringify({ ...profile, layout: 'unsafe' })})});
-        else self.postMessage({kind:'result',output:data === 'Invalid' ? '{"script":"alert(1)"}' : JSON.stringify(${JSON.stringify({ ...profile, layout })})});
+        else if (genre !== ${JSON.stringify(side ? 'platformer' : 'topDown')}) self.postMessage({kind:'error',message:'Unexpected generation genre.'});
+        else self.postMessage({kind:'result',output:data.startsWith('Invalid') ? '{"script":"alert(1)"}' : JSON.stringify(${JSON.stringify({ ...profile, layout })})});
       };
     ` });
   });
@@ -131,7 +159,7 @@ for (const [layout, label, wallName, starX] of [
   await generate.click();
   await expect(dialog.getByRole('alert')).toHaveText('Fixture model could not load.');
   expect(workerLoads).toBe(2);
-  await prompt.fill('Invalid');
+  await prompt.fill(side ? 'Invalid platformer' : 'Invalid');
   await generate.click();
   await expect(dialog.getByRole('alert')).toContainText('unsupported blueprint');
   expect(await draft()).toBe(before);
@@ -140,13 +168,22 @@ for (const [layout, label, wallName, starX] of [
   await expect(dialog.getByRole('alert')).toContainText('Unsupported layout');
   await expect(dialog.getByText('Apply to new project')).toHaveCount(0);
   expect(await draft()).toBe(before);
-  await dialog.getByRole('button', { name: 'Try space example' }).click();
-  if (layout) await prompt.fill('Make Nebula Run with layout ' + layout);
+  await dialog.getByRole('button', { name: side ? 'Try platformer example' : 'Try space example' }).click();
+  if (layout && !side) await prompt.fill('Make Nebula Run with layout ' + layout);
   await generate.click();
   const preview = dialog.getByRole('region', { name: 'Blueprint preview' });
   await expect(preview).toContainText(label + ' —');
   await expect(preview).toContainText('Nebula Run');
   await expect(preview).toContainText('7 points each');
+  if (side) {
+    const genreSelect = dialog.getByLabel('Game genre');
+    await expect(genreSelect).toHaveValue('platformer');
+    await genreSelect.selectOption('topDown');
+    await expect(preview).toContainText('Arena —');
+    await expect(preview).toContainText('7 points each');
+    await genreSelect.selectOption('platformer');
+    await expect(preview).toContainText('Steps —');
+  }
   const apply = dialog.getByRole('button', { name: 'Apply to new project' });
   page.once('dialog', confirmation => void confirmation.dismiss());
   await apply.click();
@@ -181,8 +218,8 @@ for (const [layout, label, wallName, starX] of [
   expect(reopened.scenes[0].children).toContainEqual(expect.objectContaining({ name: wallName, type: 'rectangle' }));
 
   async function play(canvas: Locator) {
-    const state = () => canvas.evaluate(el => {
-      const row = (el as HTMLCanvasElement).getContext('2d')!.getImageData(0, 310, 960, 1).data;
+    const state = (y = 310) => canvas.evaluate((el, y) => {
+      const row = (el as HTMLCanvasElement).getContext('2d')!.getImageData(0, y, 960, 1).data;
       const player = [];
       for (let i = 0; i < row.length; i += 4) {
         if (row[i] === 255 && row[i + 1] === 224 && row[i + 2] === 145) player.push(i / 4);
@@ -191,26 +228,52 @@ for (const [layout, label, wallName, starX] of [
         x: Math.round((player[0] + player[player.length - 1]) / 2),
         ...(window as Window & { hud?: object }).hud,
       };
-    });
-    await expect.poll(state).toEqual({ x: 638, Score: 0, HP: 3 });
+    }, y);
+    const start = { x: side ? 100 : 638, Score: 0, HP: 3 };
+    await expect.poll(() => state()).toEqual(start);
     await canvas.screenshot();
     const { x, y, width, height } = (await canvas.boundingBox())!;
     const host = canvas.page();
     const touch = isMobile ? await context.newCDPSession(host) : null;
     if (!touch) await canvas.click({ position: { x: width / 2, y: height / 2 } });
-    async function move(key: string, pad: number, wall: number, Score: number, HP: number) {
+    async function move(key: string, pad: number, wall: number, Score: number, HP: number, row = 310) {
       if (touch) await touch.send('Input.dispatchTouchEvent', {
         type: 'touchStart', touchPoints: [{ x: x + width * pad / 960, y: y + height * 378 / 540 }],
       });
       else await host.keyboard.down(key);
-      try { await expect.poll(state).toEqual({ x: wall, Score, HP }); }
+      try { await expect.poll(() => state(row)).toEqual({ x: wall, Score, HP }); }
       finally {
         if (touch) await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         else await host.keyboard.up(key);
       }
     }
-    await move('ArrowRight', 243, layout ? 936 : 888, 7, 4);
-    await move('ArrowLeft', 81, layout ? 340 : 388, 2, 3);
+    if (side) {
+      await move('ArrowRight', 243, 446, 2, 3);
+      const painted = () => canvas.evaluate(() => [...((window as Window & { painted?: Set<string> }).painted ?? [])]);
+      expect(await painted()).toContain('7:4');
+      await move('ArrowUp', 879, 446, 2, 3, 220);
+      await expect.poll(() => state()).toEqual({ x: 446, Score: 2, HP: 3 });
+      if (touch) await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [243, 879].map((pad, id) => ({ x: x + width * pad / 960, y: y + height * 378 / 540, id })),
+      });
+      else {
+        await host.keyboard.down('ArrowRight');
+        await host.keyboard.down('ArrowUp');
+      }
+      try {
+        await expect.poll(painted).toEqual(expect.arrayContaining(['9:4', 'All items found!']));
+      } finally {
+        if (touch) await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        else {
+          await host.keyboard.up('ArrowUp');
+          await host.keyboard.up('ArrowRight');
+        }
+      }
+    } else {
+      await move('ArrowRight', 243, layout ? 936 : 888, 7, 4);
+      await move('ArrowLeft', 81, layout ? 340 : 388, 2, 3);
+    }
     const restartAt = { x: 916, y: 43 };
     // Use the visible plate outside the caption and confirm the iframe's
     // browser hit target before dispatching a real mouse or touch press.
@@ -230,7 +293,7 @@ for (const [layout, label, wallName, starX] of [
       await host.mouse.move(restart.x, restart.y);
       await host.mouse.down();
     }
-    try { await expect.poll(state).toEqual({ x: 638, Score: 0, HP: 3 }); }
+    try { await expect.poll(() => state()).toEqual(start); }
     finally {
       if (touch) {
         await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
