@@ -17,7 +17,12 @@ export interface RunProfile {
   points: number;
   health: number;
   speed: 'slow' | 'normal' | 'fast';
+  hazardDamage?: number;
+  winScore?: number;
+  loseAtZero?: boolean;
 }
+
+export const defaultRunRules = { hazardDamage: 1, winScore: 0, loseAtZero: false };
 
 const palettes = {
   forest: ['#1f3830', '#102a20', '#87f59c', '#ff906b', '#ffdd77'],
@@ -46,6 +51,10 @@ export function templateScene(template: Template, profile?: RunProfile) {
   const white = '#f0f7ff';
   const pickupCount = profile?.pickups ?? 3;
   const points = profile?.points ?? 10;
+  const { hazardDamage, winScore, loseAtZero } = { ...defaultRunRules, ...profile };
+  const ended = winScore > 0 || loseAtZero ? { id: newId(), name: 'Run ended', value: 0 } : undefined;
+  const duringRun = ended ? [{ variableId: ended.id, op: 'eq' as const, value: 0 }] : [];
+  const hazardKey = `−5 pts   ${hazardDamage ? '−' : ''}${hazardDamage} HP`;
 
   function shape(name: string, x: number, y: number, width: number, height: number,
     fill: string, type: 'rectangle' | 'ellipse' = 'rectangle') {
@@ -87,16 +96,17 @@ export function templateScene(template: Template, profile?: RunProfile) {
     caption('Title', profile?.title ?? 'STEP UP', 158, 42, profile ? Math.min(38, 440 / profile.title.length) : 44, gold);
     caption('Movement', 'Move ← →    Jump ↑ or ▲', 525, 390, 27);
     caption('Boost key', `+${points} pts   +1 HP`, 310, 479, 27, mint);
-    caption('Hazard key', '−5 pts   −1 HP', 650, 479, 27, coral);
+    caption('Hazard key', hazardKey, 650, 479, 27, coral);
   } else {
     contact(shape('Control deck', 158, 270, 316, 540, ink), 'collide');
     caption('Title', profile ? profile.title : 'PAD RUN', 158, 42, profile ? Math.min(38, 440 / profile.title.length) : 46, gold);
     caption('Boost key', `+${points} pts   +1 HP`, 158, 145, 27, mint);
-    caption('Hazard key', '−5 pts   −1 HP', 158, 184, 27, coral);
+    caption('Hazard key', hazardKey, 158, 184, 27, coral);
     caption('Movement', 'Arrow keys or pad', 158, 234, 24);
   }
   contact(shape('Status strip', 638, 42, 644, 84, '#162c40'), 'collide');
-  const goal = caption('Goal', profile ? `Find ${pickupCount} · ${profile.collectible}` : 'Get all 3 boosts', 158, 98, profile ? 22 : 28);
+  const goalText = winScore ? `Score ${winScore} to win` : profile ? `Find ${pickupCount} · ${profile.collectible}` : 'Get all 3 boosts';
+  const goal = caption('Goal', goalText, 158, 98, profile ? 22 : 28);
   caption('Score readout', 'Score  ', 408, 42, 29, white, score.id);
   caption('Health readout', 'HP  ', 568, 42, 27, white, health.id);
   const bar = shape('Health bar', 695, 42, 146, 18, mint);
@@ -106,14 +116,16 @@ export function templateScene(template: Template, profile?: RunProfile) {
 
   function pad(name: string, x: number, y: number, positive: boolean) {
     const size = side ? 54 : 76;
-    const tile = shape(name, x, y, size, size, positive ? mint : coral);
+    // Leave room for the slowest platformer to clear a run-ending floor hazard.
+    const width = side && ended && !positive ? 28 : size;
+    const tile = shape(name, x, y, width, size, positive ? mint : coral);
     const sign = caption(name + ' sign', positive ? '+' : '−', x, y, 50, ink);
     rules.push({
       id: newId(), name, when: { kind: 'collide', ...contact(tile, 'overlap') },
-      conditions: [],
+      conditions: duringRun,
       do: [
         { kind: 'addVar', variableId: score.id, by: positive ? points : -5 },
-        { kind: 'addVar', variableId: health.id, by: positive ? 1 : -1 },
+        { kind: 'addVar', variableId: health.id, by: positive ? 1 : -hazardDamage },
         { kind: 'destroy', nodeId: tile.id },
         { kind: 'destroy', nodeId: sign.id },
       ],
@@ -163,12 +175,48 @@ export function templateScene(template: Template, profile?: RunProfile) {
     if (pickupCount >= 3) pad(profile ? `${profile.collectible} 3` : 'Southeast boost', third[0], third[1], true);
   }
   const variables = [score, health, boosts];
+  if (ended) variables.push(ended);
   scene.children.push(player);
+  if (ended && winScore) {
+    // The pickup count changes after score, health and removal have all committed.
+    rules.push({
+      id: newId(), name: 'Winning score reached', when: { kind: 'varChange', variableId: boosts.id },
+      conditions: [...duringRun, { variableId: score.id, op: 'gte', value: winScore }],
+      do: [
+        { kind: 'setVar', variableId: ended.id, value: 1 },
+        { kind: 'setText', nodeId: goal.id, text: 'You win!' },
+        { kind: 'destroy', nodeId: player.id },
+      ],
+    }, {
+      id: newId(), name: 'Pickups exhausted', when: { kind: 'varChange', variableId: boosts.id },
+      conditions: [...duringRun, { variableId: boosts.id, op: 'eq', value: pickupCount },
+        { variableId: score.id, op: 'lt', value: winScore }],
+      do: [
+        { kind: 'setVar', variableId: ended.id, value: 1 },
+        { kind: 'setText', nodeId: goal.id, text: 'Goal missed · Restart' },
+        { kind: 'destroy', nodeId: player.id },
+      ],
+    });
+  } else {
+    rules.push({
+      id: newId(), name: 'All boosts collected', when: { kind: 'varChange', variableId: boosts.id },
+      conditions: [...duringRun, { variableId: boosts.id, op: 'eq', value: pickupCount }],
+      do: [{ kind: 'setText', nodeId: goal.id, text: profile ? 'All items found!' : 'All boosts found!' }],
+    });
+  }
+  if (ended && loseAtZero) {
+    rules.push({
+      id: newId(), name: 'Health depleted', when: { kind: 'varChange', variableId: health.id },
+      conditions: [...duringRun, { variableId: health.id, op: 'lte', value: 0 }],
+      do: [
+        { kind: 'setVar', variableId: ended.id, value: 1 },
+        { kind: 'setVar', variableId: health.id, value: 0 },
+        { kind: 'setText', nodeId: goal.id, text: 'Game over · 0 HP' },
+        { kind: 'destroy', nodeId: player.id },
+      ],
+    });
+  }
   rules.push({
-    id: newId(), name: 'All boosts collected', when: { kind: 'varChange', variableId: boosts.id },
-    conditions: [{ variableId: boosts.id, op: 'eq', value: pickupCount }],
-    do: [{ kind: 'setText', nodeId: goal.id, text: profile ? 'All items found!' : 'All boosts found!' }],
-  }, {
     id: newId(), name: 'Restart run', when: { kind: 'tap', nodeId: restart.id },
     conditions: [],
     do: [

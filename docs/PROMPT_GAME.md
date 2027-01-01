@@ -6,8 +6,11 @@ The browser caches it in IndexedDB and can download it again after eviction.
 Generation runs in a WebGPU worker. Cancel stops the worker. Prompts and model
 responses stay in memory on the device.
 
-Review the blueprint before choosing **Apply to new project**. The editor asks
-before replacing unsaved work. The result uses ordinary Phaser GUI Tool objects,
+Review and correct the blueprint before choosing **Apply to new project**.
+Change the names, layout, palette, movement speed, pickup count, points,
+health or ending settings directly. Edits update the preview immediately.
+**Regenerate blueprint** replaces the current review with a fresh result.
+The editor asks before replacing unsaved work. The result uses ordinary Phaser GUI Tool objects,
 colliders, variables and visual rules. Edit those in the usual panels, or use
 Play, Save/Open and offline HTML. Project files and game exports carry the scene
 data and the usual game runtime. Model weights and inference stay in the editor.
@@ -29,9 +32,30 @@ physics.
 In either genre, the model selects the title, item and hazard names, palette,
 pickup count from 1–3, points per pickup from 1–20, starting HP from 1–8 and one
 of three movement speeds. Pickups add one HP and hazards subtract five points
-and one HP. Restart resets the run. The supported palettes are forest, space,
-desert and ocean. A malformed or out-of-range blueprint stops at review and
-leaves the project intact.
+and one HP by default. The supported palettes are forest, space, desert and
+ocean. The editor blocks Apply until supported fields and reachable settings
+pass validation.
+
+## Win and loss rules
+
+- **Winning score** ends the run on reaching that score after a pickup. A
+  score of zero keeps the original collect-all goal and open play. With a
+  winning score set, running out of pickups before reaching it also ends
+  the run and shows **Goal missed**.
+- **HP lost per hazard** changes damage from zero to eight. Hazards always
+  cost five points. **End the run at zero HP** displays **Game over** on
+  depletion. Review checks that the hazards can reach zero HP. For Step Up,
+  the floor hazard must do enough damage even after the first pickup adds HP.
+- Ending rules remove the active player and block subsequent contact
+  scoring. **Restart** restores the player, pickups, hazards, score, health
+  and goal. The rules are editable in the normal scene Rules panel and play
+  the same way in offline HTML.
+
+Prompts that explicitly mention winning, losing or damage ask Qwen for rule
+suggestions. Review the settings before applying. Ordinary prompts and older
+blueprints retain the original defaults. Try “Make an ocean lanes game with
+two pearls worth seven points each. Start at one HP, take two damage from
+coral, win at seven points and lose at zero HP.”
 
 ## Model and download
 
@@ -91,3 +115,22 @@ reached all three pickups, incurred hazard damage, showed the completion
 message and reset to zero score and four HP. The exported games made zero HTTP
 requests. Playwright worker fixtures cover desktop and emulated mobile; no
 physical touchscreen device was tested.
+
+## Rule suggestion verification
+
+The pinned Qwen model on the RTX 5070 Ti returned the requested Pillars
+layout and original values for a Reef Run prompt without ending settings
+in 4.26 s, including loading from the browser cache.
+Two rule-specific prompts produced the following suggestions in the cached
+Edge test profile with external requests blocked.
+
+| Prompt | Requested layout, damage, score to win, lose at zero HP | Model output | Time to review |
+| --- | --- | --- | ---: |
+| Reef Practice | Lanes, 0 damage, open play, no zero-HP loss | Lanes, 0 damage, open play, zero-HP loss enabled | 1.91 s |
+| Reef Trial | Pillars, 2 damage, win at 7, lose at zero HP | Lanes, 2 damage, open play, zero-HP loss enabled | 0.92 s |
+
+Both responses named the pickup `Pearl 1, Pearl 2`. Review flagged the
+comma and left the name, layout and ending settings available for correction
+without generating again. The corrected Reef Trial project was saved and
+reopened, then won, lost and restarted in Play and in offline HTML. The
+offline game made zero HTTP requests.

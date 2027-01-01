@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import webLLMLicense from '../../node_modules/@mlc-ai/web-llm/LICENSE?url';
-import { layoutDescriptions, type RunProfile } from '../core/padRun';
-import { examplePrompts, parseBlueprint, promptLimit, suggestRunGenre } from './blueprint';
+import type { RunProfile } from '../core/padRun';
+import { blueprintIssue, examplePrompts, parseBlueprint, promptLimit, suggestRunGenre } from './blueprint';
+import { BlueprintReview } from './BlueprintReview';
 import { runGenreLabels, type GenerationMessage, type GenerationRequest, type RunGenre } from './protocol';
 import './promptGame.css';
 
@@ -26,6 +27,7 @@ export default function PromptGameDialog({ onClose, onApply }: {
   const [progress, setProgress] = useState<number>();
   const [error, setError] = useState('');
   const [blueprint, setBlueprint] = useState<RunProfile | null>(null);
+  const reviewIssue = blueprint ? blueprintIssue(blueprint, genre) : '';
 
   function stopWorker() {
     clearTimeout(deadline.current);
@@ -81,7 +83,7 @@ export default function PromptGameDialog({ onClose, onApply }: {
           setRunning(false);
           setProgress(undefined);
           try {
-            setBlueprint(parseBlueprint(data.output));
+            setBlueprint(parseBlueprint(data.output, { allowCorrections: true }));
             setStatus('Blueprint ready for review.');
           } catch (error) {
             setStatus('');
@@ -106,10 +108,10 @@ export default function PromptGameDialog({ onClose, onApply }: {
       <a href={webLLMLicense} target="_blank" rel="noopener noreferrer">WebLLM license</a>
       <label htmlFor="prompt-game-text">Game prompt</label>
       <textarea id="prompt-game-text" rows={3} maxLength={promptLimit} value={prompt} disabled={running}
-        onChange={event => { setPrompt(event.target.value); setBlueprint(null); setError(''); setStatus(''); }} />
+        onChange={event => { setPrompt(event.target.value); setError(''); setStatus(''); }} />
       <div className="prompt-game__actions">
         {Object.entries(examplePrompts).map(([name, example]) => <button key={name} className="btn" disabled={running}
-          onClick={() => { setPrompt(example); setGenreOverride(undefined); setBlueprint(null); setError(''); setStatus(''); }}>
+          onClick={() => { setPrompt(example); setGenreOverride(undefined); setError(''); setStatus(''); }}>
           Try {name} example
         </button>)}
       </div>
@@ -121,23 +123,17 @@ export default function PromptGameDialog({ onClose, onApply }: {
       {status && <p role="status">{status}</p>}
       {progress !== undefined && <progress aria-label="Model load progress" max={1} value={progress} />}
       {error && <p role="alert">{error}</p>}
-      {blueprint && <section aria-label="Blueprint preview">
-        <h3>{blueprint.title}</h3>
-        <p>{genre === 'platformer' ? 'Steps — use the jump button to climb platforms.' : layoutDescriptions[blueprint.layout ?? 'arena']}</p>
-        <p>Collect {blueprint.pickups} · {blueprint.collectible} · {blueprint.points} points each</p>
-        <p>Avoid {blueprint.hazard} · {blueprint.health} starting HP</p>
-        <p>Palette {blueprint.palette} · Movement {blueprint.speed}</p>
-      </section>}
+      {blueprint && <BlueprintReview profile={blueprint} genre={genre} issue={reviewIssue} onChange={setBlueprint} />}
       <div className="prompt-game__actions">
         {running ? <button className="btn" onClick={() => {
           stopWorker(); setRunning(false); setProgress(undefined); setStatus('Generation canceled.');
         }}>Cancel generation</button> : (
           <button className="btn btn--primary" disabled={!prompt.trim()} onClick={generate}>
-            {consent ? 'Generate locally' : 'Download model and generate'}
+            {blueprint ? 'Regenerate blueprint' : consent ? 'Generate locally' : 'Download model and generate'}
           </button>
         )}
-        {blueprint && <button className="btn" onClick={() => {
-          if (onApply(blueprint, genre)) dialog.current?.close();
+        {blueprint && <button className="btn" disabled={!!reviewIssue} onClick={() => {
+          if (!reviewIssue && onApply(blueprint, genre)) dialog.current?.close();
         }}>Apply to new project</button>}
         <button className="btn" onClick={() => dialog.current?.close()}>Close</button>
       </div>
