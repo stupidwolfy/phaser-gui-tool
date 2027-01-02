@@ -59,6 +59,7 @@ export default function App({ active, onThree, onMixed, managed = false }: {
 
   const [draftStatus, setDraftStatus] = useState(emptyDraft);
   const [draft] = useState(() => new BrowserDraft(setDraftStatus));
+  const [recovery, setRecovery] = useState(managed ? 'ready' : 'loading');
   const [fileStatus, setFileStatus] = useState('No file attached');
 
   useEffect(() => {
@@ -68,19 +69,27 @@ export default function App({ active, onThree, onMixed, managed = false }: {
 
   useEffect(() => {
     if (managed) return;
-    const recovered = draft.restore();
-    if (recovered) {
-      useEditorStore.getState().loadProject(recovered, null, true);
-      setFileStatus('Unsaved file changes');
-    }
-    const unsubscribe = useEditorStore.subscribe((state, previous) => {
-      if (state.project !== previous.project && state.dirty) {
+    let alive = true;
+    let unsubscribe: (() => void) | undefined;
+    void draft.open().then(recovered => {
+      if (!alive) return;
+      if (recovered) {
+        useEditorStore.getState().loadProject(recovered, null, true);
         setFileStatus('Unsaved file changes');
-        draft.schedule(state.project);
       }
+      unsubscribe = useEditorStore.subscribe((state, previous) => {
+        if (state.project !== previous.project && state.dirty) {
+          setFileStatus('Unsaved file changes');
+          draft.schedule(state.project);
+        }
+      });
+      setRecovery('ready');
+    }).catch(() => {
+      if (alive) setRecovery('blocked');
     });
     return () => {
-      unsubscribe();
+      alive = false;
+      unsubscribe?.();
       draft.cancel();
     };
   }, [draft, managed]);
@@ -222,7 +231,7 @@ export default function App({ active, onThree, onMixed, managed = false }: {
   // Keyboard shortcuts, skipped while a field has focus so Ctrl+Z still means
   // "undo my typing" inside an input.
   useEffect(() => {
-    if (!active) return;
+    if (!active || recovery !== 'ready') return;
     // Held arrow keys repeat at the OS rate, and every repeat is a store edit.
     // One transaction per press-and-hold keeps a nudge to a single undo step,
     // the same way a drag does. The timer is the fallback for a keyup lost to
@@ -426,7 +435,7 @@ export default function App({ active, onThree, onMixed, managed = false }: {
       window.removeEventListener('blur', endNudge);
       endNudge();
     };
-  }, [active, handleSave, handleOpen]);
+  }, [active, recovery, handleSave, handleOpen]);
 
   // Export always downloads rather than using the file picker: there is no
   // existing handle to write back to, and generated files are throwaway output.
@@ -482,6 +491,19 @@ export default function App({ active, onThree, onMixed, managed = false }: {
     onSave: () => void handleSave(false),
     onSaveAs: () => void handleSave(true),
   };
+
+  if (recovery === 'loading') return <p role="status">Checking browser draft…</p>;
+  if (recovery === 'blocked') return (
+    <div className="panel">
+      <p role="alert">Cannot recover the browser draft. Retry before discarding unsaved work.</p>
+      <button className="btn" onClick={() => location.reload()}>Retry recovery</button>
+      <button className="btn" onClick={() => {
+        if (!window.confirm('Discard this browser draft permanently?')) return;
+        if (discardDraft()) location.reload();
+      }}>Discard draft</button>
+      {toast && <p role="status">{toast}</p>}
+    </div>
+  );
 
   return (
     <>

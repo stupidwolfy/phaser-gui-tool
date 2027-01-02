@@ -386,7 +386,7 @@ Library**, then use **Place**. [Model sources and verification](docs/TRIPOSR.md)
 - Undo/redo, grouped by gesture — one drag, one field edit or one held arrow key is one
   step
 - Save and open `.phaser.zip` project archives from your device, with an autosaved draft in
-  the browser so a closed tab doesn't lose your work
+  the browser. Check the draft status before closing the tab
 - **Play game, without leaving the editor.** The **Play game** button in the toolbar runs your
   project — the real exported game, the same one the `.html` export gives you, in a frame
   over the editor. Physics falls, rules fire, tweens run, keys and on-screen buttons drive
@@ -670,10 +670,25 @@ missing, duplicate, corrupt or excessively large entries are rejected when openi
 
 Existing `.phaser.json` files still open, including their embedded data URLs, so older
 work can be migrated simply by opening it and saving. Legacy JSON is **import-only**:
-every explicit save uses `.phaser.zip`. Browser autosave remains JSON in `localStorage`
-because that API cannot store ZIP bytes directly and retains its existing quota limit.
-Both archive creation and extraction happen entirely in the browser; no project or asset
-is uploaded.
+every explicit save uses `.phaser.zip`. Archive creation and extraction happen in your browser.
+
+### Recovering a 2D browser draft
+
+The ordinary 2D editor reads existing JSON drafts in `localStorage`. When a draft
+exceeds that quota, it writes the complete project to IndexedDB on the same device.
+Only after the transaction commits does it replace the draft slot with a small
+reference. A later smaller edit can return to inline JSON. 3D and mixed editors
+keep their separate storage limits.
+
+Wait for **Browser draft saved**. Pending or failed edits may be missing on reload.
+If either storage operation fails, the previous checkpoint stays current. If the
+referenced snapshot cannot be read, retry recovery before deciding to discard it.
+Confirmed New, Open and generator replacement retire the previous draft. Retired
+records are deleted on a best-effort basis and are never selected for recovery.
+
+Keep one editing tab per browser profile. Storage can be blocked, cleared or evicted,
+and private sessions are temporary. Keep a separate saved ZIP and verify downloads.
+The browser draft is local to this site and does not travel with your file.
 
 ## Status
 
