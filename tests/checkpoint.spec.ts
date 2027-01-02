@@ -1,3 +1,5 @@
+import { pathToFileURL } from 'node:url';
+import { findColor } from './helpers/pixels';
 import { createHash } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { parseProjectArchive } from '../src/io/fileIO';
@@ -7,9 +9,11 @@ const key = 'phaser-gui-tool:draft:v1';
 const status = (page: Page) => page.locator('.draft-status');
 const raw = (page: Page) => page.evaluate(k => localStorage.getItem(k), key);
 
-test('an actual Chromium quota failure preserves the previous sprite and archive bytes', async ({
+for (const full of [false, true]) test(full
+  ? 'an actual Chromium quota failure preserves the previous sprite and archive bytes when IndexedDB is also full'
+  : 'three accepted PNGs exceed localStorage and recover intact from IndexedDB', async ({
   page, browser, baseURL, isMobile,
-}) => {
+}, info) => {
   test.skip(isMobile, 'Exercise the real origin quota once. Injected failures cover both layouts.');
   test.setTimeout(300000);
   const editor = await EditorPage.open(page, false);
@@ -36,28 +40,64 @@ test('an actual Chromium quota failure preserves the previous sprite and archive
   for (const name of ['one.png', 'two.png']) await editor.importImage({ name, buffer });
   await expect.poll(() => page.evaluate(k => JSON.parse(localStorage.getItem(k) ?? '{}').assets?.length, key)).toBe(2);
   await page.evaluate(k => { Object.assign(window, { checkpointA: localStorage.getItem(k) }); }, key);
+  await page.evaluate(({ full, key }) => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      try { write.call(this, name, value); }
+      catch (error) {
+        if (name === key && error instanceof DOMException) document.body.dataset.error = error.name;
+        throw error;
+      }
+    };
+    if (full) IDBObjectStore.prototype.add = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  }, { full, key });
   await editor.importImage({ name: 'three.png', buffer });
-  await expect(status(page)).toContainText('Browser draft failed (storage full) · Last checkpoint');
-  expect(await page.evaluate(k => localStorage.getItem(k) ===
-    (window as Window & { checkpointA?: string }).checkpointA, key)).toBe(true);
+  await expect(page.locator('body')).toHaveAttribute('data-error', 'QuotaExceededError', { timeout: 30000 });
+  if (full) {
+    await expect(status(page)).toContainText('Browser draft failed (storage full) · Last checkpoint');
+    expect(await page.evaluate(k => localStorage.getItem(k) ===
+      (window as Window & { checkpointA?: string }).checkpointA, key)).toBe(true);
+  } else {
+    await expect(status(page)).toContainText('Browser draft saved');
+    expect(await raw(page)).toMatch(/^idb:v1:/);
+  }
 
-  // Keep the in-memory B via the download fallback before recovering A.
   const saved = await editor.saveToFile();
   const archive = parseProjectArchive(saved.archive);
   expect(archive.assets.map(a => a.name)).toEqual(['one.png', 'two.png', 'three.png']);
   await expect(page.locator('.save-status')).toContainText('Download requested');
   await expect(page.getByTitle('Unsaved changes', { exact: true })).toBeVisible();
-  await expect(status(page)).toContainText('Browser draft failed');
+  await expect(status(page)).toContainText(full ? 'Browser draft failed' : 'Browser draft saved');
   await editor.reload();
   await expect(status(page)).toContainText('Newer edits may be missing');
   await expect.poll(async () => (await editor.findDrawn('#ff00ff')).count).toBeGreaterThan(100);
   const recovered = parseProjectArchive((await editor.saveToFile()).archive);
-  expect(recovered.assets.map(a => a.name)).toEqual(['one.png', 'two.png']);
+  const count = full ? 2 : 3;
+  expect(recovered.assets.map(a => a.name)).toEqual(['one.png', 'two.png', 'three.png'].slice(0, count));
   const digest = (asset: { dataUrl: string }) => createHash('sha256')
     .update(Buffer.from(asset.dataUrl.split(',')[1], 'base64')).digest('hex');
   // Compare normalized PNG bytes, since import decodes and re-encodes.
-  expect(recovered.assets.map(digest)).toEqual(archive.assets.slice(0, 2).map(digest));
-  expect(recovered.scenes[0].children.at(-1)?.props).toMatchObject({ assetId: recovered.assets[1].id });
+  expect(recovered.assets.map(digest)).toEqual(archive.assets.slice(0, count).map(digest));
+  expect(recovered.scenes[0].children.at(-1)?.props).toMatchObject({ assetId: recovered.assets[count - 1].id });
+  if (!full) {
+    await editor.play();
+    await expect.poll(async () => (await editor.findInPlay('#ff00ff')).count).toBeGreaterThan(100);
+    await editor.stopPlay();
+    await editor.openPanel('file');
+    const download = page.waitForEvent('download');
+    await editor.panel('file').getByRole('button', { name: 'Export offline HTML game', exact: true }).click();
+    const file = info.outputPath('sprite.html');
+    await (await download).saveAs(file);
+    const offline = await browser.newPage({ offline: true });
+    try {
+      await offline.goto(pathToFileURL(file).href);
+      const canvas = offline.locator('canvas');
+      await expect.poll(async () =>
+        (await findColor(offline, await canvas.screenshot(), '#ff00ff')).count).toBeGreaterThan(100);
+    } finally {
+      await offline.close();
+    }
+  }
   const fresh = await browser.newPage({ baseURL });
   try {
     const reopened = await EditorPage.open(fresh, false);
